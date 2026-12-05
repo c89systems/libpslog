@@ -65,6 +65,7 @@ esac
 lua_cflags="-I${lua_include_dir}"
 lua_libs="-L${lua_lib_dir} -llua -lm ${lua_dynamic_loader_libs}"
 elf_linker_flags=
+stack_source=
 if [ "$(uname -s)" != Darwin ]; then
     elf_linker_flags=$(sed -n 's/^PSLOG_NONSHIPPED_ELF_LINKER_FLAGS:STRING=//p' "${cache_file}" | tail -n 1)
     host_compiler_override=$(sed -n 's/^PSLOG_ALLOW_HOST_COMPILER:[^=]*=//p' "${cache_file}" | tail -n 1)
@@ -73,6 +74,21 @@ if [ "$(uname -s)" != Darwin ]; then
         printf 'lua interop embedder test: missing Bootlin ELF runtime flags in %s\n' "${cache_file}" >&2
         exit 1
     fi
+    if [ "$host_compiler_override" != ON ] && grep -Fxq 'CMAKE_BUILD_TYPE:STRING=Debug' "$cache_file"; then
+        stack_source="$repo_root/tests/debug_worker_stack.c"
+    fi
+fi
+
+run_consumer() {
+    if [ -n "$stack_source" ]; then
+        env GLIBC_TUNABLES=glibc.pthread.stack_cache_size=0 "$@"
+    else
+        "$@"
+    fi
+}
+set --
+if [ -n "$stack_source" ]; then
+    set -- "$stack_source"
 fi
 
 "${cc_bin}" -std=c99 -Wall -Wextra -Werror ${cflags} \
@@ -83,11 +99,12 @@ fi
     ${lua_cflags} \
     "${repo_root}/tests/lua_interop_embedder_test.c" \
     "${facade_root}/lua/src/pslog_lua.c" \
+    "$@" \
     -L"${sdk_lib_dir}" -lpslog ${lua_libs} -pthread ${ldflags} ${elf_linker_flags} \
     "${private_rpath}${sdk_lib_dir}" \
     -o "${test_bin}"
 
-"${test_bin}"
+run_consumer "${test_bin}"
 
 installed_header=$(find "${rock_tree}/share/lua" -name pslog_lua.h -type f | head -n 1)
 if [ -z "${installed_header}" ]; then
@@ -95,7 +112,7 @@ if [ -z "${installed_header}" ]; then
     exit 1
 fi
 installed_header_dir=$(dirname "${installed_header}")
-if [ "$#" -ge 5 ]; then
+if [ "$facade_root" != "$repo_root" ]; then
     installed_header_dir="${facade_root}/include"
 fi
 installed_core=$(find "${rock_tree}/lib/lua" -path '*/pslog/core.so' -type f | head -n 1)
@@ -125,6 +142,10 @@ if [ -z "${cxx_bin}" ] || [ ! -x "${cxx_bin}" ]; then
     printf 'lua interop embedder test: configured C++ compiler is unavailable\n' >&2
     exit 1
 fi
+if [ -n "$stack_source" ]; then
+    "${cc_bin}" -c "$stack_source" -o "${out_dir}/debug_worker_stack.o"
+    set -- "${out_dir}/debug_worker_stack.o"
+fi
 for language in c89 c++; do
     compiler="${cc_bin}"
     # Lua's C89 numeric mode uses long; this native LP64 consumer checks
@@ -145,11 +166,11 @@ for language in c89 c++; do
             facade="${out_dir}/facade.o"
             core="${sdk_lib_dir}/libpslog.a"
         fi
-        "${compiler}" "${out_dir}/consumer.o" "${facade}" "${core}" \
+        "${compiler}" "${out_dir}/consumer.o" "${facade}" "${core}" "$@" \
             ${lua_libs} -pthread ${ldflags} ${elf_linker_flags} \
             "${private_rpath}${sdk_lib_dir}" \
             "${private_rpath}$(dirname "${installed_core}")" \
             -o "${installed_consumer_bin}"
-        "${installed_consumer_bin}"
+        run_consumer "${installed_consumer_bin}"
     done
 done

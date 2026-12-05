@@ -8,7 +8,9 @@ pslog_acquire_verified_archive(COMPONENT lua
     SHA256 1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce
     OUTPUT archive)
 set(source "${CMAKE_CURRENT_BINARY_DIR}/source")
-file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${source}")
+if(NOT EXISTS "${source}/lua-5.5.1/src/lua.h")
+    file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${source}")
+endif()
 set(source "${source}/lua-5.5.1/src")
 file(GLOB sources "${source}/*.c")
 list(REMOVE_ITEM sources "${source}/lua.c" "${source}/luac.c" "${source}/onelua.c")
@@ -22,8 +24,33 @@ endif()
 target_link_libraries(lua PUBLIC ${CMAKE_DL_LIBS} m)
 add_executable(pslog_lua "${source}/lua.c")
 target_link_libraries(pslog_lua PRIVATE lua)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT PSLOG_ALLOW_HOST_COMPILER)
+    find_package(Threads REQUIRED)
+    target_sources(pslog_lua PRIVATE ../../tests/debug_worker_stack.c)
+    target_link_libraries(pslog_lua PRIVATE Threads::Threads)
+endif()
 pslog_configure_nonshipped_executable(pslog_lua)
 set_target_properties(pslog_lua PROPERTIES ENABLE_EXPORTS ON
     BUILD_RPATH "${CMAKE_CURRENT_LIST_DIR}/../../build/lua-sdk/lib")
 install(TARGETS lua ARCHIVE DESTINATION lib)
 install(FILES "${source}/lua.h" "${source}/luaconf.h" "${source}/lauxlib.h" "${source}/lualib.h" DESTINATION include)
+
+enable_testing()
+get_filename_component(pslog_root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+set(stage "${pslog_root}/build/lua-host")
+add_custom_command(
+    OUTPUT "${stage}/.staged.stamp"
+    BYPRODUCTS "${stage}/include/lua.h" "${stage}/include/luaconf.h"
+        "${stage}/include/lauxlib.h" "${stage}/include/lualib.h" "${stage}/lib/liblua.a"
+    COMMAND "${CMAKE_COMMAND}" -E env --unset=DESTDIR
+        "${CMAKE_COMMAND}" --install "${CMAKE_BINARY_DIR}" --prefix "${stage}"
+    COMMAND "${CMAKE_COMMAND}" -E touch "${stage}/.staged.stamp"
+    DEPENDS lua "${source}/lua.h" "${source}/luaconf.h" "${source}/lauxlib.h" "${source}/lualib.h"
+    VERBATIM)
+add_custom_target(stage-lua DEPENDS pslog_lua "${stage}/.staged.stamp")
+
+add_test(NAME lua_release_artifacts_test
+    COMMAND "${CMAKE_COMMAND}" "-DPSLOG_ROOT=${pslog_root}"
+        "-DPSLOG_BINARY_DIR=${CMAKE_BINARY_DIR}" -DPSLOG_TARGET_ID=x86_64-linux-gnu
+        -P "${pslog_root}/tests/lua_release_artifacts_test.cmake")
+set_tests_properties(lua_release_artifacts_test PROPERTIES TIMEOUT 120)

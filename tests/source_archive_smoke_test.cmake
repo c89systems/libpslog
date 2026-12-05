@@ -15,7 +15,6 @@ set(source_root "${extract_root}/libpslog-${PSLOG_VERSION}")
 set(source_build "${test_root}/build")
 set(source_package_archive_glob "${source_root}/dist/libpslog-${PSLOG_VERSION}-*.tar.gz")
 
-file(REMOVE "${source_archive}")
 execute_process(
     COMMAND "${CMAKE_COMMAND}" --build "${PSLOG_BINARY_DIR}" --target package-source
     RESULT_VARIABLE package_source_result
@@ -50,9 +49,14 @@ if(NOT archive_version STREQUAL "${PSLOG_VERSION}")
     message(FATAL_ERROR
         "source archive VERSION does not match package version: ${archive_version} != ${PSLOG_VERSION}")
 endif()
+include("${PSLOG_ROOT}/tests/check_documentation_links.cmake")
+foreach(page README.md bench/README.md gobencher/README.md lua/README.md)
+    pslog_check_documentation_links("${source_root}" "${source_root}/${page}")
+endforeach()
 
 set(configure_command
     "${CMAKE_COMMAND}" -S "${source_root}" -B "${source_build}"
+    -G Ninja
     -DCMAKE_BUILD_TYPE=Release
     -DPSLOG_BUILD_BENCHMARKS=OFF
     -DPSLOG_BUILD_FUZZ=OFF

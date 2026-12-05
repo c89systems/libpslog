@@ -14,7 +14,7 @@ inside Lua and links its C binding against the public libpslog shared library.
   license = "MIT",
 }
 dependencies = {
-  "lua >= 5.5, < 5.6",
+  "lua >= 5.5",
 }
 external_dependencies = {
   LIBPSLOG = {

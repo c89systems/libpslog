@@ -75,9 +75,10 @@ if(cxx_discovery OR configure_stdout MATCHES "CXX compiler identification")
     message(FATAL_ERROR "C-only configure unexpectedly enabled C++ discovery")
 endif()
 
-if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND NOT PSLOG_ALLOW_HOST_COMPILER)
-    execute_process(COMMAND "${CMAKE_COMMAND}" --build "${build_dir}" --target pslog_runtime_probe
-        COMMAND_ERROR_IS_FATAL ANY)
-    execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${build_dir}"
-        -R runtime_mapping_and_exec_test --output-on-failure --stop-on-failure --no-tests=error COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${CMAKE_COMMAND}" --build "${build_dir}" --target pslog_static
+    COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${build_dir}" -N
+    OUTPUT_VARIABLE tests COMMAND_ERROR_IS_FATAL ANY)
+if(NOT tests MATCHES "Total Tests: 0")
+    message(FATAL_ERROR "C-only SDK configure registered tests with PSLOG_BUILD_TESTS=OFF")
 endif()

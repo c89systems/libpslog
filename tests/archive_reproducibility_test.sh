@@ -15,7 +15,7 @@ while IFS= read -r entry; do
   mkdir -p "$fixture/$(dirname -- "$entry")"
   cp "$repo_root/$entry" "$fixture/$entry"
 done < "$repo_root/lua/RELEASE_MANIFEST.in"
-for entry in Makefile README.md lua/scripts/build_local_rock.sh lua/scripts/check_binding_boundary.sh; do
+for entry in Makefile README.md lua/scripts/build_local_rock.sh lua/scripts/check_binding_boundary.sh lua/scripts/pack_source_rock.sh; do
   cp "$repo_root/$entry" "$fixture/$entry"
 done
 mkdir -p "$fixture/scripts" "$fixture/build/lua-sdk/include"
@@ -58,7 +58,7 @@ package() (
       -DPSLOG_VERSION=0.0.0 -P "$repo_root/cmake/package_source_archive.cmake"
   else
     make -C "$fixture" --no-print-directory \
-      -o "$fixture/build/lua-sdk/.installed.stamp" release-lua-artifacts
+      -o build/lua-sdk/.installed.stamp release-lua-artifacts
   fi
 )
 package 022 UTC > "$work/output" 2>&1 || { cat "$work/output" >&2; exit 1; }
@@ -84,6 +84,20 @@ fi
 tar -xzf "$source_archive" -C "$work/extracted"
 [[ -x "$work/extracted/$source_name/lua/scripts/release_version.sh" ]]
 [[ ! -x "$work/extracted/$source_name/include/pslog.h" ]]
+if [[ "$scope" == binary-source ]]; then
+  # A source archive extracted under an ignored build path still belongs to
+  # itself. Its source producer must never archive the enclosing Git HEAD.
+  mkdir "$fixture/build/extracted"
+  tar -xzf "$source_archive" -C "$fixture/build/extracted"
+  extracted="$fixture/build/extracted/$source_name"
+  if cmake "-DPSLOG_ROOT=$extracted" "-DPSLOG_BINARY_DIR=$extracted/build" \
+      -DPSLOG_VERSION=0.0.0 -P "$repo_root/cmake/package_source_archive.cmake" >"$work/output" 2>&1 ||
+      [[ -e "$extracted/dist" ]]; then
+    printf 'source archive producer borrowed the enclosing Git checkout\n' >&2
+    exit 1
+  fi
+  grep -Fq 'requires the owning Git checkout' "$work/output"
+fi
 for archive in "$fixture/dist/"*.tar.gz; do
   listing=$(tar --numeric-owner -tvzf "$archive")
   if grep -Evq '^.{10} 0/0 ' <<< "$listing"; then

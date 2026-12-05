@@ -34,17 +34,13 @@ First-release binary support is:
 - `armhf-linux-musl`
 - `arm64-apple-darwin`
 
-All targets are wired for:
-
-- configure/build via CMake presets
-- tests where the target can run locally or under qemu
-- runtime package generation
-- dev package generation
+Each target has a CMake preset and ships one C SDK archive with its public
+headers, static and shared libraries, and consumer metadata.
 
 For Linux ARM targets, the test presets run under qemu. These are mandatory
 release routes: `make release-matrix` and `make release` fail if `qemu-aarch64`
-or `qemu-arm` is unavailable. The Darwin target is a build-and-package target
-when the local osxcross toolchain is available.
+or `qemu-arm` is unavailable. The matrix requires local osxcross for the Darwin
+SDK and verifies its Mach-O artifacts and downstream links on the Linux host.
 
 ## API Overview
 
@@ -330,6 +326,9 @@ produce identical bytes across input mtimes, umask and timezone changes.
 
 The core and single-header suites use default worker-thread stacks, including
 musl's smaller worker stack. Large capture fixtures use test-owned heap storage.
+Native Bootlin glibc Debug tests set a 128 KiB worker default in the test
+applications, with glibc's stack cache disabled. The regression checks nested
+and re-executed workers, explicitly sized stacks, and guard-page faults.
 
 If you want a simple frontend instead of typing the CMake commands directly, use the repository `Makefile`:
 
@@ -383,8 +382,12 @@ same proof graph; it is the final local release gate. Before cleaning, it
 requires a clean committed worktree on the resolved default branch, a verified
 commit signature, exactly one lightweight `vX.Y.Z` tag on `HEAD`, and no
 candidate-version or developer-compiler override. It then verifies Make/CMake
-version agreement without creating tags or generated state. Untagged candidate
-rehearsals use `make prerelease` and version `0.0.0`.
+version agreement without creating tags or generated state. Rehearse a
+committed development candidate with `make prerelease`. Untagged candidates
+resolve to `0.0.0` unless `PSLOG_VERSION_OVERRIDE` selects a candidate version.
+Extracted source takes its version from its own `VERSION` and `RELEASE_MANIFEST`.
+Use `make clean-dist` to clear stale release files before a rehearsal that
+changes versions. Release preparation reuses the configured tool caches.
 The release-preflight regression fixture uses `ssh-keygen` for a disposable
 signing key and trust file under `build/`; it does not use account signing keys.
 The release pipeline checks formatting without modifying signed source. Cross
@@ -395,10 +398,8 @@ proof. Host-only contract fixtures run in native presets rather than once per
 foreign target.
 `make prerelease-hardening` adds the explicit long AFL++ fuzz tier to that
 proof graph. `make release` writes a tab-separated phase timing report to
-`build/release-timings.tsv`; its matrix entries distinguish configure, build,
-QEMU-backed test, packaging, source smoke, Lua artifacts, checksums, and
-privacy verification. It also separates ordinary C tests, Valgrind, AFL++
-smoke, cross tests, Go tests, and the performance gate.
+`build/release-timings.tsv`; it records the clean and local pipeline and the
+matrix's configure, build, archive, runtime, source, Lua and final-byte phases.
 
 Inspect the latest completed report with:
 
@@ -406,19 +407,17 @@ Inspect the latest completed report with:
 column -t -s $'\t' build/release-timings.tsv
 ```
 
-That script runs, for every shipped Linux target:
+The matrix uses the host Release build for the native glibc SDK. It builds each
+other SDK with its target preset and tests the extracted archive. Linux tests
+run natively or under QEMU. Darwin verification inspects arm64 Mach-O and links
+installed consumers through the selected osxcross tools.
 
-- `scripts/configure_cmake.sh --preset ...`
-- `cmake --build --preset ...`
-- `ctest --preset ...`
-- runtime package generation
-- dev package generation
-- `lua-pslog-<version>-1.rockspec` generation
-- `lua-pslog-<version>-1.src.rock` generation
-- final `libpslog-<version>-CHECKSUMS` generation over every shipped file in `dist/`
-
-When the osxcross arm64 Darwin compiler is available, the script also builds
-and packages `arm64-apple-darwin`.
+The matrix also reconstructs the C source archive, compresses the generated
+single header, and builds and installs the Lua source rock against the extracted
+native SDK. It verifies the complete checksum inventory and scans the final bytes
+for private paths and non-relocatable runtime metadata. `make package` builds
+the host artifacts. `make package-verify` checks the host SDK in build scratch
+and reconstructs the source archive.
 
 Toolchain expectations:
 
@@ -430,7 +429,8 @@ Toolchain expectations:
 - The shared toolchain cache is `${CPKT_TOOLCHAIN_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/cpkt/toolchains}`. Its Bootlin and AFL++ provisioners serialize each collection with a bounded `CPKT_TOOLCHAIN_LOCK_TIMEOUT` (600 seconds by default). External dependency archives use `${CPKT_DEPENDENCY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/cpkt/deps}`. Both survive `make clean`; disposable extracted dependency source state is kept under the active CMake build tree. The lifecycle helpers in `scripts/` are vendored from `pkt-systems-cmake-lifecycle`; keep its five companion helpers together when updating. Discovery and environment queries never provision tools; the outer configure entrypoint prepares them explicitly. Host Bash 4.4 or newer is required. Existing build caches are reconfigured when the selected compiler changes.
 - Cross test execution requires `qemu-aarch64` and `qemu-arm`; each uses the matching Bootlin sysroot.
 - `arm64-apple-darwin` expects osxcross under `OSXCROSS_ROOT` or `$HOME/.local/cross/osxcross`. It selects the newest complete Darwin 25.x prefix (including minor versions such as `25.4`); set `CPKT_OSXCROSS_HOST` to pin an exact installed prefix.
-- Darwin readiness also includes the pinned Linux-host MIG helper in the cpkt toolchain cache. `scripts/cpkt-toolchains.sh ensure arm64-apple-darwin` prepares it with Bootlin; cold preparation requires host `bison` and `flex`. The resolver reports its `mig`, `migcom` and `mig_root` paths. `make build-release` and the release matrix select an installed osxcross collection even before MIG is cached, then prepare that prerequisite through the outer workflow. Compiler probes remain read-only.
+- Darwin readiness also includes the pinned Linux-host MIG helper in the cpkt toolchain cache. `scripts/cpkt-toolchains.sh ensure arm64-apple-darwin` prepares it with Bootlin. Cold preparation requires host `bison` and `flex`. Configure checks the selected SDK headers and target tools.
+- Run one lifecycle operation per checkout. CMake builds default to two jobs in the Make entrypoints. Set `CMAKE_BUILD_PARALLEL_LEVEL` for the workstation. Cancel the whole job through its terminal or runner.
 
 Single-target examples:
 

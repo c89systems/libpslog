@@ -3,6 +3,10 @@ LICENSE
 include/pslog.h
 include/pslog_lua.h
 lua/README.md
+lua/examples/basic.lua
+lua/examples/callback.lua
+lua/examples/example.lua
+lua/examples/from_env.lua
 lua/RELEASE_MANIFEST.in
 lua/lua-pslog.rockspec.in
 lua/pslog/init.lua

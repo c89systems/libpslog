@@ -74,12 +74,6 @@
       "cacheVariables": { "PSLOG_TARGET_ID": "arm64-apple-darwin" }
     },
     {
-      "name": "valgrind",
-      "inherits": "debug",
-      "toolchainFile": "${sourceDir}/cmake/toolchains/linux-x86_64-gnu.cmake",
-      "cacheVariables": { "PSLOG_BUILD_BENCHMARKS": "OFF" }
-    },
-    {
       "name": "coverage",
       "inherits": "debug",
       "cacheVariables": {
@@ -113,7 +107,7 @@
     { "name": "debug", "configurePreset": "debug" },
     { "name": "debug-lua", "configurePreset": "debug-lua" },
     { "name": "host", "configurePreset": "host" },
-    { "name": "valgrind", "configurePreset": "valgrind" },
+    { "name": "valgrind", "configurePreset": "debug", "targets": ["pslog_valgrind_facade_tests"] },
     { "name": "coverage", "configurePreset": "coverage" },
     { "name": "coverage-report", "configurePreset": "coverage", "targets": ["coverage-report"] },
     { "name": "format", "configurePreset": "debug", "targets": ["format"] },
@@ -134,15 +128,16 @@
     { "name": "debug", "inherits": "required", "configurePreset": "debug", "output": { "outputOnFailure": true } },
     { "name": "debug-lua", "inherits": "required", "configurePreset": "debug-lua", "output": { "outputOnFailure": true } },
     { "name": "host", "inherits": "required", "configurePreset": "host", "output": { "outputOnFailure": true } },
-    { "name": "valgrind", "inherits": "required", "configurePreset": "valgrind", "output": { "outputOnFailure": true } },
     { "name": "coverage", "inherits": "required", "configurePreset": "coverage", "output": { "outputOnFailure": true } },
     { "name": "profile", "inherits": "required", "configurePreset": "profile", "output": { "outputOnFailure": true } },
     { "name": "fuzz", "inherits": "required", "configurePreset": "fuzz", "output": { "outputOnFailure": true } },
+    { "name": "native-release", "inherits": "target-required", "configurePreset": "host", "output": { "outputOnFailure": true } },
     { "name": "x86_64-linux-gnu-release", "inherits": "target-required", "configurePreset": "x86_64-linux-gnu-release", "output": { "outputOnFailure": true } },
     { "name": "x86_64-linux-musl-release", "inherits": "target-required", "configurePreset": "x86_64-linux-musl-release", "output": { "outputOnFailure": true } },
     { "name": "aarch64-linux-gnu-release", "inherits": "target-required", "configurePreset": "aarch64-linux-gnu-release", "output": { "outputOnFailure": true } },
     { "name": "aarch64-linux-musl-release", "inherits": "target-required", "configurePreset": "aarch64-linux-musl-release", "output": { "outputOnFailure": true } },
     { "name": "armhf-linux-gnu-release", "inherits": "target-required", "configurePreset": "armhf-linux-gnu-release", "output": { "outputOnFailure": true } },
-    { "name": "armhf-linux-musl-release", "inherits": "target-required", "configurePreset": "armhf-linux-musl-release", "output": { "outputOnFailure": true } }
+    { "name": "armhf-linux-musl-release", "inherits": "target-required", "configurePreset": "armhf-linux-musl-release", "output": { "outputOnFailure": true } },
+    { "name": "arm64-apple-darwin-release", "inherits": "required", "configurePreset": "arm64-apple-darwin-release", "filter": { "include": { "name": "^(package_archives_test|example_integration_test|public_symbol_visibility_test)$" } }, "output": { "outputOnFailure": true } }
   ]
 }

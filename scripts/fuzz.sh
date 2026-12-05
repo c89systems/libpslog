@@ -13,7 +13,7 @@ main() {
 
   cd "$repo_root"
   "$repo_root/scripts/configure_cmake.sh" --preset fuzz
-  cmake --build --preset fuzz
+  cmake --build --preset fuzz --target pslog_fuzz
   description=$(./scripts/cpkt-aflpp.sh discover)
   afl_fuzz=$(sed -n 's/^afl_fuzz=//p' <<<"$description" | tail -n 1)
   [[ -x "$afl_fuzz" ]] || { printf 'pinned AFL++ resolver did not provide afl-fuzz\n' >&2; return 1; }
@@ -27,7 +27,7 @@ main() {
   # search path, so AFL++ executes the instrumented ELF directly.
   # Shared development hosts may not have an entirely idle CPU.  Let the host
   # scheduler share execution rather than rejecting the bounded smoke run.
-  AFL_NO_AFFINITY=1 AFL_NO_UI=1 AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 AFL_SKIP_BIN_CHECK=1 \
+  AFL_NO_AFFINITY=1 AFL_NO_UI=1 AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 \
     "$afl_fuzz" -V "$seconds" -i "$corpus" -o "$output" -- \
     "$repo_root/build/fuzz/pslog_fuzz"
 

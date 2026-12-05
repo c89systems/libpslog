@@ -38,7 +38,7 @@ host_target() {
 preset_target() {
     case "$1" in
         debug|debug-lua|host|coverage|profile|format) host_target ;;
-        x86_64-linux-gnu-release|valgrind|fuzz) printf '%s\n' x86_64-linux-gnu ;;
+        x86_64-linux-gnu-release|fuzz) printf '%s\n' x86_64-linux-gnu ;;
         x86_64-linux-musl-release) printf '%s\n' x86_64-linux-musl ;;
         aarch64-linux-gnu-release) printf '%s\n' aarch64-linux-gnu ;;
         aarch64-linux-musl-release) printf '%s\n' aarch64-linux-musl ;;
@@ -171,6 +171,26 @@ elif [[ -n "$source_dir" || -n "$build_dir" || -n "$target" ]]; then
 else
     die 'use --preset PRESET or --source DIR --build DIR --target TARGET'
 fi
+
+# Cache invalidation and configuration both own the same build path.
+[[ "$build_dir" == "$repo_root"/build/* ]] || die 'build directory must be under build/ in this checkout'
+relative_build=${build_dir#"$repo_root"/build/}
+case "/$relative_build/" in *'/../'*|*'/./'*|*'//'*) die 'use a normalized build directory path' ;; esac
+path="$repo_root/build"
+IFS=/ read -ra build_parts <<<"$relative_build"
+[[ ! -L "$path" ]] || die "refusing a redirected build directory: $path"
+for part in "${build_parts[@]}"; do
+    path="$path/$part"
+    [[ ! -L "$path" ]] || die "refusing a redirected build directory: $path"
+done
+source_dir=$(CDPATH= cd -- "$source_dir" && pwd -P)
+case "$source_dir" in "$repo_root"|"$repo_root"/cmake/lua) ;; *)
+    die "source must be this checkout or its Lua runtime project: $source_dir" ;;
+esac
+for arg in "${cmake_args[@]}"; do
+    case "$arg" in -D*|-U*) ;; *) die "only CMake cache definitions may follow --: $arg" ;; esac
+done
+cd "$repo_root"
 
 if [[ "$host_build" == true && $(uname -s) == Linux ]]; then
     if host_compiler_override_requested; then

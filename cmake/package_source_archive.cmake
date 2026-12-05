@@ -17,7 +17,7 @@ set(source_tar "${dist_dir}/${source_name}.tar")
 set(source_archive "${source_tar}.gz")
 
 find_program(PSLOG_GIT_BIN NAMES git)
-find_program(PSLOG_TAR_BIN NAMES tar)
+find_program(PSLOG_TAR_BIN NAMES gtar tar)
 find_program(PSLOG_GZIP_BIN NAMES gzip)
 if(NOT PSLOG_GIT_BIN)
     message(FATAL_ERROR "failed to find git for source archive generation")
@@ -27,6 +27,17 @@ if(NOT PSLOG_TAR_BIN)
 endif()
 if(NOT PSLOG_GZIP_BIN)
     message(FATAL_ERROR "failed to find gzip for source archive generation")
+endif()
+
+file(REAL_PATH "${PSLOG_ROOT}" physical_root)
+execute_process(COMMAND "${PSLOG_GIT_BIN}" rev-parse --show-toplevel
+    WORKING_DIRECTORY "${PSLOG_ROOT}" RESULT_VARIABLE git_result
+    OUTPUT_VARIABLE git_root OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(git_result EQUAL 0)
+    file(REAL_PATH "${git_root}" git_root)
+endif()
+if(NOT git_result EQUAL 0 OR NOT git_root STREQUAL physical_root)
+    message(FATAL_ERROR "source archive generation requires the owning Git checkout: ${PSLOG_ROOT}")
 endif()
 
 execute_process(

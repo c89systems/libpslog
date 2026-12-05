@@ -124,11 +124,6 @@ bootlin_ready() {
 
 osxcross_candidate() {
   local root=${OSXCROSS_ROOT:-${HOME:-}/.local/cross/osxcross} prefix candidate
-  # CMake selects the lexically last SDK. Do not report a collection usable
-  # when that selection lacks its header tree, or when no SDK is installed.
-  local LC_ALL=C
-  local -a sdks=("$root"/SDK/MacOSX*.sdk)
-  [[ -d "${sdks[-1]}/usr/include" ]] || return 1
   local -a prefixes=()
   if [[ -n ${CPKT_OSXCROSS_HOST:-} ]]; then
     prefixes=("$CPKT_OSXCROSS_HOST")
@@ -148,8 +143,7 @@ osxcross_candidate() {
     [[ -x "$root/bin/$prefix-clang" ]] && [[ -x "$root/bin/$prefix-clang++" ]] &&
       [[ -x "$root/bin/$prefix-ld" ]] && [[ -x "$root/bin/$prefix-ar" ]] &&
       [[ -x "$root/bin/$prefix-ranlib" ]] && [[ -x "$root/bin/$prefix-strip" ]] &&
-      [[ -x "$root/bin/$prefix-nm" ]] && [[ -x "$root/bin/$prefix-otool" ]] &&
-      [[ -x "$root/bin/$prefix-install_name_tool" ]] || continue
+      [[ -x "$root/bin/$prefix-nm" ]] && [[ -x "$root/bin/$prefix-otool" ]] || continue
     printf 'osxcross|%s|%s\n' "$root" "$prefix"
     return 0
   done

@@ -141,6 +141,7 @@ set(nested_source_dir "${repo_dir}/nested-source-with-version")
 set(nested_source_version_output "${test_root}/nested-source-version.txt")
 file(MAKE_DIRECTORY "${nested_source_dir}")
 file(WRITE "${nested_source_dir}/VERSION" "4.5.6\n")
+file(WRITE "${nested_source_dir}/RELEASE_MANIFEST" "VERSION\nRELEASE_MANIFEST\n")
 execute_process(
     COMMAND "${CMAKE_COMMAND}"
         -DPSLOG_ROOT=${PSLOG_ROOT}
@@ -251,6 +252,7 @@ set(source_dir "${test_root}/source-with-version")
 set(source_version_output "${test_root}/source-version.txt")
 file(MAKE_DIRECTORY "${source_dir}")
 file(WRITE "${source_dir}/VERSION" "4.5.6\n")
+file(WRITE "${source_dir}/RELEASE_MANIFEST" "VERSION\nRELEASE_MANIFEST\n")
 execute_process(
     COMMAND "${CMAKE_COMMAND}"
         -DPSLOG_ROOT=${PSLOG_ROOT}

@@ -51,10 +51,10 @@ endforeach()
 file(WRITE "${fake_bin}/${fake_host}-cmake-clang" "#!/bin/sh\nexit 0\n")
 file(CHMOD "${fake_bin}/${fake_host}-cmake-clang"
     PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
-# Newer, otherwise complete installation: only install_name_tool is missing.
+# Newer, otherwise complete installation: the target linker is missing.
 # It must not displace the usable 25.4 collection.
 set(newer_host "arm64-apple-darwin25.5")
-foreach(tool clang clang++ ar ranlib ld strip nm otool)
+foreach(tool clang clang++ ar ranlib install_name_tool strip nm otool)
     file(WRITE "${fake_bin}/${newer_host}-${tool}" "#!/bin/sh\nexit 0\n")
     file(CHMOD "${fake_bin}/${newer_host}-${tool}"
         PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
@@ -186,13 +186,12 @@ function(assert_darwin_discovery expected_prefix)
     endif()
 endfunction()
 
-# Once complete, the newer prefix wins. Removing any required executable must
-# restore the older candidate; explicitly pinning the broken prefix must fail.
-file(WRITE "${fake_bin}/${newer_host}-install_name_tool" "#!/bin/sh\nexit 0\n")
-file(CHMOD "${fake_bin}/${newer_host}-install_name_tool"
-    PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+# The newest complete resolver prefix wins. Required target tools are probed
+# using the shared helper; project-specific Apple SDK inputs are checked by CMake.
+file(WRITE "${fake_bin}/${newer_host}-ld" "#!/bin/sh\nexit 0\n")
+file(CHMOD "${fake_bin}/${newer_host}-ld" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
 assert_darwin_discovery("${newer_host}")
-foreach(tool clang clang++ ar ranlib ld install_name_tool strip nm otool)
+foreach(tool clang clang++ ar ranlib ld strip nm otool)
     file(RENAME "${fake_bin}/${newer_host}-${tool}" "${fake_bin}/${newer_host}-${tool}.saved")
     assert_darwin_discovery("${fake_host}")
     set(ENV{CPKT_OSXCROSS_HOST} "${newer_host}")
@@ -200,21 +199,10 @@ foreach(tool clang clang++ ar ranlib ld install_name_tool strip nm otool)
     set(ENV{CPKT_OSXCROSS_HOST} "")
     file(RENAME "${fake_bin}/${newer_host}-${tool}.saved" "${fake_bin}/${newer_host}-${tool}")
 endforeach()
-file(CHMOD "${fake_bin}/${newer_host}-install_name_tool" PERMISSIONS OWNER_READ OWNER_WRITE)
-assert_darwin_discovery("${fake_host}")
-file(CHMOD "${fake_bin}/${newer_host}-install_name_tool"
-    PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
-
-file(RENAME "${fake_osxcross_root}/SDK" "${fake_osxcross_root}/SDK.saved")
-assert_darwin_discovery("")
-file(RENAME "${fake_osxcross_root}/SDK.saved" "${fake_osxcross_root}/SDK")
-file(RENAME "${fake_osxcross_root}/SDK/MacOSX15.sdk/usr/include"
-    "${fake_osxcross_root}/SDK/MacOSX15.sdk/usr/include.saved")
-assert_darwin_discovery("")
-file(RENAME "${fake_osxcross_root}/SDK/MacOSX15.sdk/usr/include.saved"
-    "${fake_osxcross_root}/SDK/MacOSX15.sdk/usr/include")
-# Match CMake even when a newer SDK directory is present but incomplete.
+set(ENV{CPKT_OSXCROSS_HOST} "${fake_host}")
 file(MAKE_DIRECTORY "${fake_osxcross_root}/SDK/MacOSX16.sdk")
-assert_darwin_discovery("")
-file(REMOVE_RECURSE "${fake_osxcross_root}/SDK/MacOSX16.sdk")
-assert_darwin_discovery("${newer_host}")
+execute_process(COMMAND "${CMAKE_COMMAND}" -P "${PSLOG_ROOT}/cmake/toolchains/arm64-apple-darwin.cmake"
+    RESULT_VARIABLE result ERROR_VARIABLE error)
+if(result EQUAL 0 OR NOT error MATCHES "usable osxcross macOS SDK")
+    message(FATAL_ERROR "Darwin CMake toolchain accepted an incomplete selected SDK: ${error}")
+endif()

@@ -25,9 +25,6 @@ endif()
 if(NOT DEFINED PSLOG_SINGLE_HEADER_DIST)
     message(FATAL_ERROR "PSLOG_SINGLE_HEADER_DIST is required")
 endif()
-if(NOT DEFINED PSLOG_SINGLE_HEADER_DIST_GZ)
-    message(FATAL_ERROR "PSLOG_SINGLE_HEADER_DIST_GZ is required")
-endif()
 if(NOT DEFINED PSLOG_SINGLE_HEADER_SOURCES)
     message(FATAL_ERROR "PSLOG_SINGLE_HEADER_SOURCES is required")
 endif()
@@ -99,37 +96,16 @@ string(APPEND single_header "#endif /* PSLOG_IMPLEMENTATION */\n")
 
 get_filename_component(build_dir "${PSLOG_SINGLE_HEADER_BUILD}" DIRECTORY)
 get_filename_component(build_alias_dir "${PSLOG_SINGLE_HEADER_BUILD_ALIAS}" DIRECTORY)
-get_filename_component(dist_dir "${PSLOG_SINGLE_HEADER_DIST}" DIRECTORY)
-file(MAKE_DIRECTORY "${build_dir}" "${build_alias_dir}" "${dist_dir}")
+file(MAKE_DIRECTORY "${build_dir}" "${build_alias_dir}")
 file(WRITE "${PSLOG_SINGLE_HEADER_BUILD}" "${single_header}")
-file(WRITE "${PSLOG_SINGLE_HEADER_BUILD_ALIAS}" "${single_header}")
-file(WRITE "${PSLOG_SINGLE_HEADER_DIST}" "${single_header}")
 
 execute_process(
     COMMAND "${PSLOG_CLANG_FORMAT_BIN}"
         -i
         "${PSLOG_SINGLE_HEADER_BUILD}"
-        "${PSLOG_SINGLE_HEADER_BUILD_ALIAS}"
-        "${PSLOG_SINGLE_HEADER_DIST}"
     RESULT_VARIABLE clang_format_result
 )
 if(NOT clang_format_result EQUAL 0)
     message(FATAL_ERROR "failed to clang-format single-header artifact")
 endif()
-
-find_program(PSLOG_GZIP_BIN NAMES gzip)
-if(NOT PSLOG_GZIP_BIN)
-    message(FATAL_ERROR "failed to find gzip for single-header artifact creation")
-endif()
-
-file(REMOVE "${PSLOG_SINGLE_HEADER_DIST_GZ}")
-execute_process(
-    COMMAND "${PSLOG_GZIP_BIN}" -n -9 -c "${PSLOG_SINGLE_HEADER_DIST}"
-    OUTPUT_FILE "${PSLOG_SINGLE_HEADER_DIST_GZ}"
-    RESULT_VARIABLE gzip_result
-)
-if(NOT gzip_result EQUAL 0)
-    message(FATAL_ERROR "failed to gzip single-header artifact")
-endif()
-
-file(REMOVE "${PSLOG_SINGLE_HEADER_DIST}")
+file(COPY_FILE "${PSLOG_SINGLE_HEADER_BUILD}" "${PSLOG_SINGLE_HEADER_BUILD_ALIAS}")

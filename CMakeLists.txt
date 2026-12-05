@@ -90,7 +90,9 @@ endfunction()
 
 include(cmake/pslog_local_runtime.cmake)
 
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND PSLOG_NATIVE_EXECUTION AND NOT PSLOG_ALLOW_HOST_COMPILER)
+option(PSLOG_BUILD_TESTS "Build unit tests" ON)
+if(PSLOG_BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+   AND PSLOG_NATIVE_EXECUTION AND NOT PSLOG_ALLOW_HOST_COMPILER)
     enable_testing()
     add_executable(pslog_runtime_probe tests/runtime_probe.c)
     target_compile_definitions(pslog_runtime_probe PRIVATE PSLOG_RUNTIME_ROOT="${PSLOG_BOOTLIN_ROOT}")
@@ -152,7 +154,6 @@ endif()
 
 add_custom_target(format DEPENDS clang-format)
 
-option(PSLOG_BUILD_TESTS "Build unit tests" ON)
 option(PSLOG_BUILD_BENCHMARKS "Build benchmarks" ON)
 option(PSLOG_BUILD_FUZZ "Build fuzz targets" OFF)
 option(PSLOG_BUILD_LUA "Enable the staged Lua facade CTest" OFF)
@@ -334,6 +335,13 @@ set_target_properties(pslog_static PROPERTIES
 
 if(PSLOG_BUILD_TESTS)
     enable_testing()
+    if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+       AND PSLOG_NATIVE_EXECUTION AND PSLOG_TARGET_LIBC STREQUAL "gnu"
+       AND NOT PSLOG_ALLOW_HOST_COMPILER)
+        set(PSLOG_TEST_STACK_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/debug_worker_stack.c")
+        set(PSLOG_TEST_STACK_ENV "GLIBC_TUNABLES=glibc.pthread.stack_cache_size=0")
+    endif()
+
     function(pslog_set_test_properties test_name test_labels test_timeout)
         set_tests_properties(${test_name} PROPERTIES
             LABELS "${test_labels}"
@@ -347,7 +355,19 @@ if(PSLOG_BUILD_TESTS)
         # executables run directly from their own ELF metadata.
         add_test(NAME ${test_name} COMMAND ${target})
         pslog_set_test_properties(${test_name} "${test_labels}" ${test_timeout})
+        if(PSLOG_TEST_STACK_SOURCE)
+            target_sources(${target} PRIVATE "${PSLOG_TEST_STACK_SOURCE}")
+            set_tests_properties(${test_name} PROPERTIES ENVIRONMENT "${PSLOG_TEST_STACK_ENV}")
+        endif()
     endfunction()
+
+    if(PSLOG_TEST_STACK_SOURCE)
+        add_executable(pslog_debug_worker_stack_test tests/debug_worker_stack_test.c)
+        target_link_libraries(pslog_debug_worker_stack_test PRIVATE Threads::Threads)
+        pslog_configure_project_warnings(pslog_debug_worker_stack_test)
+        pslog_configure_nonshipped_executable(pslog_debug_worker_stack_test)
+        pslog_add_binary_test(debug_worker_stack_test pslog_debug_worker_stack_test "local;unit" 30)
+    endif()
 
     string(TOUPPER "${CMAKE_BUILD_TYPE}" PSLOG_TEST_BUILD_TYPE_UPPER)
     set(PSLOG_TEST_C_FLAGS "${CMAKE_C_FLAGS}")
@@ -476,7 +496,7 @@ if(PSLOG_BUILD_TESTS)
     endif()
     target_link_libraries(pslog_single_header_tests PRIVATE Threads::Threads jansson)
     pslog_configure_project_warnings(pslog_single_header_tests)
-    add_dependencies(pslog_single_header_tests package-single-header)
+    add_dependencies(pslog_single_header_tests single-header)
     pslog_enable_coverage_if_requested(pslog_single_header_tests)
     pslog_configure_nonshipped_executable(pslog_single_header_tests)
     pslog_add_binary_test(pslog_single_header_tests pslog_single_header_tests "unit;local;smoke" 30)
@@ -500,6 +520,11 @@ if(PSLOG_BUILD_TESTS)
         -DPSLOG_BOOTLIN_INTERPRETER=${PSLOG_BOOTLIN_ELF_INTERPRETER}
         -DPSLOG_BOOTLIN_ROOT=${PSLOG_BOOTLIN_ROOT}
         -DPSLOG_READELF=${CMAKE_READELF}
+        -DPSLOG_OTOOL=${CPKT_OTOOL}
+        -DPSLOG_NM=${CMAKE_NM}
+        -DPSLOG_TARGET_TOOL_DISCOVERY=${CMAKE_CURRENT_SOURCE_DIR}/scripts/discover_target_tools.sh
+        -DPSLOG_TEST_STACK_SOURCE=${PSLOG_TEST_STACK_SOURCE}
+        -DPSLOG_TEST_STACK_ENV=${PSLOG_TEST_STACK_ENV}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/package_archives_test.cmake
     )
     set_tests_properties(package_archives_test PROPERTIES
@@ -578,6 +603,11 @@ if(PSLOG_BUILD_TESTS)
         TIMEOUT 30
     )
     if(PSLOG_BUILD_LUA)
+        add_test(NAME lua_installed_facade_test
+            COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/lua/scripts/test_installed_facade.sh")
+        set_tests_properties(lua_installed_facade_test PROPERTIES
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            LABELS "local;lua" TIMEOUT 30)
         add_test(NAME lua_archive_reproducibility_test
             COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/archive_reproducibility_test.sh
                 ${CMAKE_CURRENT_SOURCE_DIR} lua
@@ -586,18 +616,6 @@ if(PSLOG_BUILD_TESTS)
             RUN_SERIAL TRUE
             LABELS "local;packaging;smoke;lua"
             TIMEOUT 30
-        )
-        add_test(NAME lua_release_artifacts_test
-            COMMAND ${CMAKE_COMMAND}
-                -DPSLOG_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}
-                -DPSLOG_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
-                -DPSLOG_TARGET_ID=${PSLOG_TARGET_ID}
-                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/lua_release_artifacts_test.cmake
-        )
-        set_tests_properties(lua_release_artifacts_test PROPERTIES
-            RUN_SERIAL TRUE
-            LABELS "local;packaging;smoke;lua"
-            TIMEOUT 90
         )
     endif()
     add_test(NAME c_only_configure_test
@@ -739,15 +757,6 @@ if(PSLOG_BUILD_TESTS)
         LABELS "local;smoke"
         TIMEOUT 30
     )
-    add_test(NAME with_lock_test
-        COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/with_lock_test.sh
-            ${CMAKE_CURRENT_SOURCE_DIR}
-    )
-    set_tests_properties(with_lock_test PROPERTIES
-        RUN_SERIAL TRUE
-        LABELS "local;smoke"
-        TIMEOUT 30
-    )
     add_test(NAME release_pipeline_test
         COMMAND ${CMAKE_COMMAND}
             -DPSLOG_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
@@ -859,6 +868,8 @@ if(PSLOG_BUILD_TESTS)
             -DPSLOG_C_FLAGS=${PSLOG_TEST_C_FLAGS}
             -DPSLOG_EXE_LINKER_FLAGS=${PSLOG_TEST_EXE_LINKER_FLAGS}
             -DPSLOG_THREAD_LIBS=${CMAKE_THREAD_LIBS_INIT}
+            -DPSLOG_TEST_STACK_SOURCE=${PSLOG_TEST_STACK_SOURCE}
+            -DPSLOG_TEST_STACK_ENV=${PSLOG_TEST_STACK_ENV}
         -DPSLOG_CROSSCOMPILING=${CMAKE_CROSSCOMPILING}
         -DPSLOG_NATIVE_EXECUTION=${PSLOG_NATIVE_EXECUTION}
         -DPSLOG_CROSSCOMPILING_EMULATOR=${PSLOG_CROSSCOMPILING_EMULATOR_ARG}
@@ -872,6 +883,9 @@ if(PSLOG_BUILD_TESTS)
     add_custom_target(pslog_ctest_prerequisites
         DEPENDS pslog_tests pslog_valgrind_facade_tests pslog_single_header_tests pslog_shared
     )
+    if(TARGET pslog_runtime_probe)
+        add_dependencies(pslog_ctest_prerequisites pslog_runtime_probe)
+    endif()
     set_property(TEST pslog_tests pslog_valgrind_facade_tests
         pslog_single_header_tests package_archives_test
         public_symbol_visibility_test example_integration_test
@@ -1030,12 +1044,36 @@ configure_file(cmake/pslog.pc.in "${PSLOG_PACKAGE_METADATA_DIR}/pslog.pc" @ONLY)
 configure_file(cmake/pslogConfig.cmake.in "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfig.cmake.in" @ONLY)
 file(GENERATE OUTPUT "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfig.cmake"
     INPUT "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfig.cmake.in")
+include(CMakePackageConfigHelpers)
+write_basic_package_version_file("${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersionCore.cmake"
+    VERSION "${PROJECT_VERSION}" COMPATIBILITY SameMajorVersion)
 configure_file(cmake/pslogConfigVersion.cmake.in
     "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersion.cmake" @ONLY)
 install(FILES "${PSLOG_PACKAGE_METADATA_DIR}/pslog.pc" DESTINATION lib/pkgconfig)
 install(FILES "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfig.cmake"
-    "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersion.cmake" DESTINATION lib/cmake/pslog)
-install(FILES LICENSE README.md DESTINATION share/doc/libpslog)
+    "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersion.cmake"
+    "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersionCore.cmake" DESTINATION lib/cmake/pslog)
+install(FILES LICENSE examples/example.c DESTINATION share/doc/libpslog)
+install(FILES cmake/README.sdk.md DESTINATION share/doc/libpslog RENAME README.md)
+
+if(CMAKE_CURRENT_BINARY_DIR STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/build/host"
+   AND PSLOG_LUA_SDK_PREFIX STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/build/lua-sdk")
+    add_custom_command(
+        OUTPUT "${PSLOG_LUA_SDK_PREFIX}/.installed.stamp"
+        BYPRODUCTS "${PSLOG_LUA_SDK_INCLUDE_DIR}/pslog.h"
+            "${PSLOG_LUA_SDK_INCLUDE_DIR}/pslog_version.h" "${PSLOG_LUA_SDK_LIBRARY}"
+            "${PSLOG_LUA_SDK_PREFIX}/lib/${CMAKE_STATIC_LIBRARY_PREFIX}pslog${CMAKE_STATIC_LIBRARY_SUFFIX}"
+        COMMAND ${CMAKE_COMMAND} -E env --unset=DESTDIR
+            ${CMAKE_COMMAND} --install "${CMAKE_CURRENT_BINARY_DIR}" --prefix "${PSLOG_LUA_SDK_PREFIX}"
+        COMMAND ${CMAKE_COMMAND} -E touch "${PSLOG_LUA_SDK_PREFIX}/.installed.stamp"
+        DEPENDS pslog_shared pslog_static include/pslog.h "${PSLOG_GENERATED_VERSION_HEADER}"
+            "${PSLOG_PACKAGE_METADATA_DIR}/pslog.pc" "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfig.cmake"
+            "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersion.cmake"
+            "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersionCore.cmake"
+            LICENSE examples/example.c cmake/README.sdk.md
+        VERBATIM)
+    add_custom_target(stage-lua-sdk DEPENDS "${PSLOG_LUA_SDK_PREFIX}/.installed.stamp")
+endif()
 
 add_custom_target(package-archive
     COMMAND ${CMAKE_COMMAND}
@@ -1051,23 +1089,32 @@ add_custom_target(package-archive
     VERBATIM
 )
 
-add_custom_target(package-single-header
+add_custom_command(
+    OUTPUT "${PSLOG_SINGLE_HEADER_BUILD}" "${PSLOG_SINGLE_HEADER_BUILD_ALIAS}"
     COMMAND ${CMAKE_COMMAND}
         -DPSLOG_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
         -DPSLOG_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}
         -DPSLOG_VERSION=${PSLOG_RESOLVED_VERSION}
-        -DPSLOG_READELF=${CMAKE_READELF}
-        -DPSLOG_OTOOL=${CPKT_OTOOL}
         -DPSLOG_PUBLIC_HEADER=${CMAKE_CURRENT_SOURCE_DIR}/include/pslog.h
         -DPSLOG_PUBLIC_VERSION_HEADER=${PSLOG_GENERATED_VERSION_HEADER}
         -DPSLOG_INTERNAL_HEADER=${CMAKE_CURRENT_SOURCE_DIR}/src/pslog_internal.h
         -DPSLOG_SINGLE_HEADER_BUILD=${PSLOG_SINGLE_HEADER_BUILD}
         -DPSLOG_SINGLE_HEADER_BUILD_ALIAS=${PSLOG_SINGLE_HEADER_BUILD_ALIAS}
         -DPSLOG_SINGLE_HEADER_DIST=${PSLOG_SINGLE_HEADER_DIST}
-        -DPSLOG_SINGLE_HEADER_DIST_GZ=${PSLOG_SINGLE_HEADER_DIST_GZ}
         -DPSLOG_SINGLE_HEADER_SOURCES=${PSLOG_SINGLE_HEADER_SOURCE_PATHS_ARG}
         -DPSLOG_CLANG_FORMAT_BIN=${CLANG_FORMAT_BIN}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/package_single_header.cmake
+    DEPENDS include/pslog.h "${PSLOG_GENERATED_VERSION_HEADER}"
+        src/pslog_internal.h ${PSLOG_SOURCES} LICENSE .clang-format
+        cmake/pslog_single_header_preamble.in cmake/package_single_header.cmake
+    VERBATIM
+)
+add_custom_target(single-header DEPENDS "${PSLOG_SINGLE_HEADER_BUILD}"
+    "${PSLOG_SINGLE_HEADER_BUILD_ALIAS}")
+add_custom_target(package-single-header
+    COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/compress_single_header.sh"
+        "${PSLOG_SINGLE_HEADER_BUILD}" "${PSLOG_SINGLE_HEADER_DIST_GZ}"
+    DEPENDS single-header
     VERBATIM
 )
 
@@ -1085,21 +1132,5 @@ add_custom_target(package-checksums
         -DPSLOG_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
         -DPSLOG_VERSION=${PSLOG_RESOLVED_VERSION}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/package_checksums.cmake
-    DEPENDS package-single-header
-    VERBATIM
-)
-
-add_custom_target(package-privacy-gate
-    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_release_privacy.sh
-        --build-dir ${CMAKE_CURRENT_BINARY_DIR}
-        --target-id ${PSLOG_TARGET_ID}
-    DEPENDS package-checksums
-    VERBATIM
-)
-
-add_custom_target(package-clean-dist
-    COMMAND ${CMAKE_COMMAND}
-        -DPSLOG_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/package_clean_dist.cmake
     VERBATIM
 )

@@ -14,6 +14,17 @@ export CC="$cc" CXX="$cxx"
 [[ -x "$CC" ]] || { echo 'Run make build-host before building Go/cgo consumers' >&2; exit 1; }
 command=${1:?go subcommand required}
 shift
+# cgo's cache sees flags but does not track static archives or headers outside
+# the Go package. Keep those inputs in its action key through a harmless define.
+native_inputs=$(cmake -E sha256sum \
+    "$repo_root/build/host/libpslog.a" "$repo_root/build/lua-host/lib/liblua.a" \
+    "$repo_root"/build/lua-host/include/*.h "$repo_root"/build/lua-sdk/include/*.h \
+    "$repo_root/include/pslog_lua.h" "$repo_root/lua/src/pslog_lua.c")
+native_digest=$(printf '%s\n' "$native_inputs" | "$repo_root/scripts/sha256_files.sh" -)
+export CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} -DPSLOG_GOBENCH_NATIVE_INPUTS=0x${native_digest%% *}"
+export GOCACHE="${GOCACHE:-$repo_root/build/go-cache}"
+export GOTMPDIR="${GOTMPDIR:-$repo_root/build/go-tmp}"
+mkdir -p "$GOTMPDIR"
 flags=()
 if [[ $(uname -s) == Linux ]]; then
     runtime=$(read_cache PSLOG_NONSHIPPED_ELF_LINKER_FLAGS)

@@ -3,17 +3,6 @@ if(NOT DEFINED PSLOG_BINARY_DIR OR NOT DEFINED PSLOG_ROOT OR NOT DEFINED PSLOG_T
 endif()
 cmake_policy(SET CMP0007 NEW)
 
-execute_process(
-    COMMAND make release-lua-artifacts
-    WORKING_DIRECTORY "${PSLOG_ROOT}"
-    RESULT_VARIABLE artifact_result
-    OUTPUT_VARIABLE artifact_output
-    ERROR_VARIABLE artifact_error
-)
-if(NOT artifact_result EQUAL 0)
-    message(FATAL_ERROR
-        "failed to build Lua release artifacts\n${artifact_output}${artifact_error}")
-endif()
 
 execute_process(
     COMMAND "${PSLOG_ROOT}/lua/scripts/release_version.sh"
@@ -54,6 +43,10 @@ set(expected_files
     include/pslog_lua.h
     include/pslog_version.h
     lua/README.md
+    lua/examples/basic.lua
+    lua/examples/callback.lua
+    lua/examples/example.lua
+    lua/examples/from_env.lua
     lua/RELEASE_MANIFEST.in
     lua/lua-pslog.rockspec.in
     lua/pslog/init.lua
@@ -70,6 +63,9 @@ if(NOT staged_files STREQUAL expected_files)
         "Lua source package does not match its explicit minimal manifest\n"
         "actual:\n${actual_listing}\nexpected:\n${expected_listing}")
 endif()
+include("${PSLOG_ROOT}/tests/check_documentation_links.cmake")
+pslog_check_documentation_links("${source_root}" "${source_root}/README.md")
+pslog_check_documentation_links("${source_root}" "${source_root}/lua/README.md")
 
 file(READ "${source_root}/RELEASE_MANIFEST" release_manifest)
 string(REPLACE "\n" ";" manifest_files "${release_manifest}")
@@ -115,16 +111,6 @@ if(NOT source_archive_sha256 STREQUAL embedded_archive_sha256)
     message(FATAL_ERROR "Lua source rock does not contain the staged Lua source package")
 endif()
 
-# Use the extracted binary SDK for both static and shared interop consumers.
-execute_process(
-    COMMAND "${CMAKE_COMMAND}" --build "${PSLOG_ROOT}/build/host" --target package-archive
-    RESULT_VARIABLE sdk_result
-    OUTPUT_VARIABLE sdk_output
-    ERROR_VARIABLE sdk_error
-)
-if(NOT sdk_result EQUAL 0)
-    message(FATAL_ERROR "failed to package interop SDK\n${sdk_output}${sdk_error}")
-endif()
 set(sdk_name "libpslog-${version}-${PSLOG_TARGET_ID}")
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -E tar xf "${PSLOG_ROOT}/dist/${sdk_name}.tar.gz"
@@ -136,10 +122,34 @@ if(NOT sdk_extract_result EQUAL 0)
     message(FATAL_ERROR "failed to extract interop SDK: ${sdk_extract_error}")
 endif()
 
+if(DEFINED ENV{LUA_ROCKS} AND NOT "$ENV{LUA_ROCKS}" STREQUAL "")
+    set(PSLOG_LUA_ROCKS "$ENV{LUA_ROCKS}")
+else()
+    find_program(PSLOG_LUA_ROCKS NAMES luarocks REQUIRED)
+endif()
+file(MAKE_DIRECTORY "${rock_extract_root}/unpack")
+set(rock_command "${CMAKE_COMMAND}" -E env "TMPDIR=${extract_root}" "${PSLOG_LUA_ROCKS}")
+execute_process(COMMAND ${rock_command} unpack "${source_rock}"
+    WORKING_DIRECTORY "${rock_extract_root}/unpack" COMMAND_ERROR_IS_FATAL ANY)
+set(rock_build_dir "${rock_extract_root}/unpack/lua-pslog-${version}-1/lua-pslog-${version}")
+set(unpacked_rockspec "${rock_build_dir}/lua-pslog-${version}-1.rockspec")
+file(STRINGS "${PSLOG_ROOT}/build/host/CMakeCache.txt" compiler_line REGEX "^CMAKE_C_COMPILER:FILEPATH=")
+string(REGEX REPLACE "^[^=]+=" "" compiler "${compiler_line}")
+set(rock_tree "${extract_root}/installed-rock")
+execute_process(COMMAND ${rock_command} make --tree "${rock_tree}" "${unpacked_rockspec}"
+    "CC=${compiler}" "LD=${compiler}"
+    "LUA_INCDIR=${PSLOG_ROOT}/build/lua-host/include"
+    "LIBPSLOG_INCDIR=${extract_root}/${sdk_name}/include"
+    "LIBPSLOG_LIBDIR=${extract_root}/${sdk_name}/lib"
+    WORKING_DIRECTORY "${rock_build_dir}" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${PSLOG_ROOT}/lua/scripts/check_binding_boundary.sh"
+    "${rock_tree}" "${extract_root}/${sdk_name}/include/pslog.h" "${source_root}/include/pslog_lua.h"
+    COMMAND_ERROR_IS_FATAL ANY)
+
 # Exercise packaged headers and facade source, rather than just archive names.
 execute_process(
     COMMAND "${PSLOG_ROOT}/lua/scripts/run_interop_embedder_test.sh"
-        "${PSLOG_BINARY_DIR}" "${version}" "${PSLOG_ROOT}/build/luarocks"
+        "${PSLOG_ROOT}/build/host" "${version}" "${rock_tree}"
         "${extract_root}/${sdk_name}" "${source_root}"
     WORKING_DIRECTORY "${PSLOG_ROOT}"
     RESULT_VARIABLE consumer_result

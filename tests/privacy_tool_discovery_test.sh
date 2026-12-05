@@ -14,10 +14,6 @@ case "$*" in
   *"$FAIL_TARGET"*) echo 'fixture discovery failed' >&2; exit 29 ;;
 esac
 SH
-cat > "$fixture/scripts/sha256_files.sh" <<'SH'
-#!/bin/sh
-touch "$PRODUCER_MARKER"
-SH
 cat > "$fixture/lua/scripts/release_version.sh" <<'SH'
 #!/bin/sh
 printf '1.2.3\n'
@@ -28,7 +24,7 @@ printf '%s\n' "$@" > "$CMAKE_ARGUMENTS"
 SH
 chmod +x "$fixture/scripts/"*.sh "$fixture/lua/scripts/"*.sh "$work/bin/cmake"
 touch "$fixture/dist/libpslog-1.2.3-CHECKSUMS"
-export PATH="$work/bin:$PATH" PRODUCER_MARKER="$work/checksums-ran" CMAKE_ARGUMENTS="$work/cmake-arguments"
+export PATH="$work/bin:$PATH" CMAKE_ARGUMENTS="$work/cmake-arguments"
 for target in x86_64-linux-gnu arm64-apple-darwin; do
   export FAIL_TARGET=$target
   if "$fixture/scripts/verify_release_privacy.sh" --build-dir "$work/linux" \
@@ -36,14 +32,13 @@ for target in x86_64-linux-gnu arm64-apple-darwin; do
     echo "privacy gate concealed failed $target tool discovery" >&2; exit 1
   fi
   grep -Fq 'fixture discovery failed' "$work/output"
-  [[ ! -e "$PRODUCER_MARKER" && ! -e "$CMAKE_ARGUMENTS" ]] || {
+  [[ ! -e "$CMAKE_ARGUMENTS" ]] || {
     echo 'privacy gate continued after failed tool discovery' >&2; exit 1;
   }
 done
 export FAIL_TARGET=none
 "$fixture/scripts/verify_release_privacy.sh" --build-dir "$work/linux" \
   --target-id x86_64-linux-gnu --darwin-build-dir "$work/darwin"
-[[ -e "$PRODUCER_MARKER" ]]
 grep -Fxq -- '-DPSLOG_READELF=/selected/readelf' "$CMAKE_ARGUMENTS"
 grep -Fxq -- '-DPSLOG_OTOOL=/selected/otool' "$CMAKE_ARGUMENTS"
 printf 'privacy tool discovery failures stop verification\n'

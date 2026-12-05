@@ -12,7 +12,7 @@ set(generic_home_artifact "${test_root}/generic-home.rockspec")
 set(fake_dylib "${test_root}/libpslog.dylib")
 set(fake_otool "${test_root}/fake-otool")
 set(manifest_dist "${test_root}/dist")
-set(manifest_artifact "${manifest_dist}/manifest-clean.rockspec")
+set(manifest_artifact "${manifest_dist}/lua-pslog-9.9.9-1.rockspec")
 set(manifest_file "${manifest_dist}/libpslog-9.9.9-CHECKSUMS")
 set(manifest_stale_artifact "${manifest_dist}/libpslog-1.2.3-x86_64-linux-gnu.tar.gz")
 set(manifest_uncompressed_header "${manifest_dist}/pslog-9.9.9.h")
@@ -113,11 +113,21 @@ if(NOT "${generic_home_output}${generic_home_error}" MATCHES "hard-coded home di
         "stderr:\n${generic_home_error}")
 endif()
 
-file(WRITE "${manifest_artifact}"
-    "package = \"lua-pslog\"\n"
-    "source = { url = \"file://lua-pslog-9.9.9.tar.gz\" }\n")
-file(WRITE "${manifest_file}"
-    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  manifest-clean.rockspec\n")
+file(COPY_FILE "${clean_artifact}" "${manifest_artifact}")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cfz "${manifest_dist}/libpslog-9.9.9.tar.gz" clean.rockspec
+    WORKING_DIRECTORY "${test_root}" COMMAND_ERROR_IS_FATAL ANY)
+file(STRINGS "${PSLOG_ROOT}/cmake/release-targets.txt" targets)
+foreach(target IN LISTS targets)
+    file(COPY_FILE "${manifest_dist}/libpslog-9.9.9.tar.gz" "${manifest_dist}/libpslog-9.9.9-${target}.tar.gz")
+endforeach()
+file(COPY_FILE "${manifest_dist}/libpslog-9.9.9.tar.gz" "${manifest_dist}/lua-pslog-9.9.9.tar.gz")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${manifest_dist}/lua-pslog-9.9.9-1.src.rock" --format=zip clean.rockspec
+    WORKING_DIRECTORY "${test_root}" COMMAND_ERROR_IS_FATAL ANY)
+find_program(gzip gzip REQUIRED)
+execute_process(COMMAND "${gzip}" -n -c "${clean_artifact}" OUTPUT_FILE "${manifest_dist}/pslog-9.9.9.h.gz"
+    COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${CMAKE_COMMAND}" "-DPSLOG_ROOT=${test_root}" -DPSLOG_VERSION=9.9.9
+    -P "${PSLOG_ROOT}/cmake/package_checksums.cmake" COMMAND_ERROR_IS_FATAL ANY)
 execute_process(
     COMMAND "${CMAKE_COMMAND}"
         -DPSLOG_ROOT=${PSLOG_ROOT}
@@ -135,6 +145,16 @@ if(NOT manifest_result EQUAL 0)
         "stdout:\n${manifest_output}\n"
         "stderr:\n${manifest_error}")
 endif()
+
+file(APPEND "${manifest_artifact}" "\n-- changed after checksums\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" "-DPSLOG_ROOT=${PSLOG_ROOT}"
+    "-DPSLOG_BINARY_DIR=${PSLOG_BINARY_DIR}" -DPSLOG_VERSION=9.9.9
+    "-DPSLOG_DIST_DIR=${manifest_dist}" -P "${PSLOG_ROOT}/cmake/check_release_privacy.cmake"
+    RESULT_VARIABLE tamper_result ERROR_VARIABLE tamper_error)
+if(tamper_result EQUAL 0 OR NOT tamper_error MATCHES "does not match the declared artifact names")
+    message(FATAL_ERROR "privacy gate accepted a changed checksum-listed file: ${tamper_error}")
+endif()
+file(COPY_FILE "${clean_artifact}" "${manifest_artifact}")
 
 file(MAKE_DIRECTORY "${missing_manifest_root}/release-with-bad-manifest")
 file(WRITE "${missing_manifest_root}/release-with-bad-manifest/VERSION" "9.9.9\n")

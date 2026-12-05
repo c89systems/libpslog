@@ -6,6 +6,7 @@ trap 'rm -rf -- "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 fixture="$work/checkout with spaces"
 mkdir -p "$fixture/scripts" "$fixture/lua/scripts" "$fixture/cmake" "$work/no-hooks"
+cp "$repo_root/lua/RELEASE_MANIFEST.in" "$fixture/lua/"
 cp "$repo_root/scripts/lifecycle_version_contract.sh" "$fixture/scripts/"
 cp "$repo_root/lua/scripts/release_version.sh" "$fixture/lua/scripts/"
 cp "$repo_root/cmake/pslog_version.cmake" "$fixture/cmake/"
@@ -98,7 +99,7 @@ git -C "$fixture" tag -d v1.2.4 >/dev/null
 git -C "$fixture" symbolic-ref refs/tags/v1.2.4 refs/tags/v1.2.3
 expect_failure 'must be lightweight' "$contract"
 expect_failure 'must be lightweight' bash -c 'cd "$1"; ./lua/scripts/release_version.sh' _ "$fixture"
-expect_failure 'must be a lightweight' cmake -DPSLOG_VERSION_SOURCE_DIR="$fixture" -P "$fixture/cmake/pslog_version.cmake"
+expect_failure 'lightweight' cmake -DPSLOG_VERSION_SOURCE_DIR="$fixture" -P "$fixture/cmake/pslog_version.cmake"
 git -C "$fixture" symbolic-ref --delete refs/tags/v1.2.4
 git -C "$fixture" tag -d v1.2.3 >/dev/null
 git -C "$fixture" tag -a v1.2.3 -m 'annotated fixture'

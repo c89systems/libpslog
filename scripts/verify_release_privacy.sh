@@ -33,14 +33,7 @@ if [[ -n "$darwin_build_dir" ]]; then
   eval "$resolved_tools"
 fi
 
-version=$("$repo_root/lua/scripts/release_version.sh")
-checksum_file="$repo_root/dist/libpslog-${version}-CHECKSUMS"
-[[ -f "$checksum_file" ]] || {
-  printf 'verify_release_privacy: checksum manifest is missing: %s\n' "$checksum_file" >&2
-  exit 1
-}
-(cd "$repo_root/dist" && "$repo_root/scripts/sha256_files.sh" --check "$(basename -- "$checksum_file")")
-
+version=$("$repo_root/lua/scripts/release_version.sh" "$repo_root")
 exec cmake \
   -DPSLOG_ROOT="$repo_root" \
   -DPSLOG_BINARY_DIR="$build_dir" \

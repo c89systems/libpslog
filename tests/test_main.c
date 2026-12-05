@@ -1139,7 +1139,7 @@ static void make_temp_path(char *path, size_t path_size) {
 #if defined(__unix__) || defined(__APPLE__) || defined(__FreeBSD__)
   int fd;
 
-  strncpy(path, "/tmp/libpslog-test-XXXXXX", path_size - 1u);
+  strncpy(path, "libpslog-test-XXXXXX", path_size - 1u);
   path[path_size - 1u] = '\0';
   fd = mkstemp(path);
   if (fd >= 0) {

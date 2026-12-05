@@ -32,13 +32,9 @@ require_command() {
 run_go_bench() {
     local pattern="$1"
     local out_file="$2"
-    local tmpcache
-
-    tmpcache="$(mktemp -d "$scratch/go-cache.XXXXXX")"
     (
-        trap 'rm -rf "$tmpcache"' EXIT
         cd "$repo_root/gobencher"
-        GOCACHE="$tmpcache" "$repo_root/scripts/local-go.sh" test ./benchmark -run '^$' -bench "$pattern" -benchmem -benchtime="$PSLOG_PERF_GO_BENCHTIME" -count=1
+        "$repo_root/scripts/local-go.sh" test ./benchmark -run '^$' -bench "$pattern" -benchmem -benchtime="$PSLOG_PERF_GO_BENCHTIME" -count=1
     ) | tee "$out_file"
 }
 
@@ -51,7 +47,6 @@ run_maybe_pinned() {
 }
 
 require_command cmake
-require_command ctest
 require_command go
 require_command awk
 require_command mktemp
@@ -89,13 +84,6 @@ if [[ "$freeze" == 1 ]]; then
 fi
 
 cd "$repo_root"
-
-"$repo_root/scripts/configure_cmake.sh" --preset host -- \
-  -DPSLOG_BENCHMARK_WITH_LIBLOGGER=OFF \
-  -DPSLOG_BENCHMARK_WITH_QUILL=OFF
-cmake --build --preset host
-ctest --preset host
-make lua-rock
 
 printf '\n== pure C regression gate ==\n'
 pure_c_samples=()
@@ -150,11 +138,9 @@ cat "$pure_c_out"
   jsoncolor_prod_with_levelf_kvfmt
 
 printf '\n== gobencher C/Lua smoke tests ==\n'
-tmpcache="$(mktemp -d "$scratch/go-cache.XXXXXX")"
 (
-    trap 'rm -rf "$tmpcache"' EXIT
     cd "$repo_root/gobencher"
-    GOCACHE="$tmpcache" "$repo_root/scripts/local-go.sh" test ./benchmark -run '^Test(C(LoggerWithPrepared|LoggerPublicWrites|CPublicPreparedParityFixed|CProductionPreparedOutputParity)|CKVFmt(Fixed|Production)OutputParity|LuaPreparedBenchmarkBridgeMatchesRawRun|LuaPreparedTableBenchmarkBridgeMatchesRawRun)$' -count=1
+    "$repo_root/scripts/local-go.sh" test ./benchmark -run '^Test(C(LoggerWithPrepared|LoggerPublicWrites|CPublicPreparedParityFixed|CProductionPreparedOutputParity)|CKVFmt(Fixed|Production)OutputParity|LuaPreparedBenchmarkBridgeMatchesRawRun|LuaPreparedTableBenchmarkBridgeMatchesRawRun)$'
 )
 
 printf '\n== Lua regression gate ==\n'

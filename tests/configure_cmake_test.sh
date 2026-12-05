@@ -247,6 +247,17 @@ PATH="$direct_bin:$PATH" "$direct_repo/scripts/configure_cmake.sh" \
     printf 'direct configuration did not preserve absolute source and build paths\n' >&2
     exit 1
 }
+mkdir -p "$direct_repo/build" "$work_root/borrowed"
+ln -s "$work_root/borrowed" "$direct_repo/build/redirect"
+for build_path in "$work_root/borrowed" build/../borrowed build/redirect; do
+    rm -f "$direct_args"
+    if PATH="$direct_bin:$PATH" "$direct_repo/scripts/configure_cmake.sh" \
+        --source . --build "$build_path" --target aarch64-linux-gnu; then
+        printf 'configure_cmake accepted an unowned build path: %s\n' "$build_path" >&2
+        exit 1
+    fi
+    [[ ! -e "$direct_args" ]]
+done
 
 arm_host_repo="$work_root/arm-host-repo"
 arm_host_bin="$arm_host_repo/bin"
