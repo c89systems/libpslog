@@ -214,8 +214,7 @@ The default CMake target links the shared library. Use `pslog::pslog_static`
 when a static link is preferred.
 
 For versioned CMake discovery, request a baseline in the same minor release
-line. The SDK uses shared-library ABI version 1. Rebuild consumers linked
-against ABI 0 with this SDK.
+line. The SDK uses shared-library ABI version 0.
 
 After a normal build, `cmake --install build/host --prefix /path/to/sdk`
 installs the public libraries, headers, CMake/pkg-config metadata and notices.

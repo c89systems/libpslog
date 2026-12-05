@@ -321,14 +321,12 @@ if(PSLOG_BUILD_TESTS)
     pslog_enable_coverage_if_requested(pslog_test_static)
 endif()
 
-# ABI 0 was shared by releases with incompatible public structure layouts.
-set(PSLOG_ABI_VERSION 1)
+# Keep the ABI from the latest release, v0.13.0, independent of the product version.
+set(PSLOG_ABI_VERSION 0)
 set_target_properties(pslog_shared PROPERTIES
     OUTPUT_NAME pslog
     VERSION ${PROJECT_VERSION}
     SOVERSION ${PSLOG_ABI_VERSION}
-    MACHO_COMPATIBILITY_VERSION ${PSLOG_ABI_VERSION}
-    MACHO_CURRENT_VERSION ${PSLOG_ABI_VERSION}
     INSTALL_NAME_DIR "@rpath"
     BUILD_WITH_INSTALL_NAME_DIR ON
 )
