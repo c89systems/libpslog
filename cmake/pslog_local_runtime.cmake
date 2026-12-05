@@ -92,11 +92,12 @@ function(pslog_local_runtime_flags output)
     set(${output} "${flags}" PARENT_SCOPE)
     set(PSLOG_BOOTLIN_ELF_INTERPRETER "${loader}" CACHE FILEPATH "Private interpreter" FORCE)
     set(PSLOG_BOOTLIN_RUNTIME_SEARCH_PATH "${search}" CACHE STRING "Private runtime directories" FORCE)
-    list(JOIN flags " " text)
-    set(PSLOG_NONSHIPPED_ELF_LINKER_FLAGS "${text}" CACHE STRING "Private executable link options" FORCE)
 endfunction()
 
 pslog_local_runtime_flags(PSLOG_LOCAL_RUNTIME_FLAGS)
+list(JOIN PSLOG_LOCAL_RUNTIME_FLAGS "\n" pslog_runtime_options)
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/pslog-local-link-options"
+    CONTENT "${pslog_runtime_options}")
 
 function(pslog_configure_nonshipped_executable target)
     target_link_options(${target} PRIVATE ${PSLOG_LOCAL_RUNTIME_FLAGS})

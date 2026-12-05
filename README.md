@@ -188,9 +188,10 @@ Build it in normal library mode:
 ./scripts/configure_cmake.sh --preset host
 cmake --build --preset host
 cd examples
+mapfile -t link_options < ../build/host/pslog-local-link-options
 "$(sed -n 's/^CMAKE_C_COMPILER:[^=]*=//p' ../build/host/CMakeCache.txt)" -I../build/host/generated/include -I../include \
   -o example example.c ../build/host/libpslog.a -pthread \
-  $(sed -n 's/^PSLOG_NONSHIPPED_ELF_LINKER_FLAGS:STRING=//p' ../build/host/CMakeCache.txt)
+  "${link_options[@]}"
 ./example
 ```
 
@@ -212,6 +213,10 @@ target_link_libraries(example PRIVATE pslog::pslog)
 The default CMake target links the shared library. Use `pslog::pslog_static`
 when a static link is preferred.
 
+For versioned CMake discovery, request a baseline in the same minor release
+line. The SDK uses shared-library ABI version 1. Rebuild consumers linked
+against ABI 0 with this SDK.
+
 After a normal build, `cmake --install build/host --prefix /path/to/sdk`
 installs the public libraries, headers, CMake/pkg-config metadata and notices.
 Target archives stage through those same install rules.
@@ -220,12 +225,13 @@ Build the same example in single-header mode:
 
 ```sh
 ./scripts/configure_cmake.sh --preset host
-cmake --build ../build/host --target package-single-header
+cmake --build build/host --target single-header
 cd examples
+mapfile -t link_options < ../build/host/pslog-local-link-options
 "$(sed -n 's/^CMAKE_C_COMPILER:[^=]*=//p' ../build/host/CMakeCache.txt)" -DPSLOG_EXAMPLE_SINGLE_HEADER=1 \
   -I../build/host/generated/include \
   -o example example.c -pthread \
-  $(sed -n 's/^PSLOG_NONSHIPPED_ELF_LINKER_FLAGS:STRING=//p' ../build/host/CMakeCache.txt)
+  "${link_options[@]}"
 ./example
 ```
 

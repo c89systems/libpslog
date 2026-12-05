@@ -21,6 +21,11 @@ cat > "$scratch/bin/compiler" <<'COMPILER'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "${0##*/} $*" >> "$INTEROP_COMPILER_LOG"
+for arg in "$@"; do
+    if [[ "$arg" == '-Wl,-rpath,/fixture/tool cache/lib' ]]; then
+        printf 'one rpath argument\n' >> "$INTEROP_COMPILER_LOG"
+    fi
+done
 while (($#)); do
     if [[ $1 == -o ]]; then
         output=$2
@@ -53,12 +58,12 @@ run_case() {
 CMAKE_C_COMPILER:FILEPATH=$scratch/bin/cc
 CMAKE_CXX_COMPILER:FILEPATH=$cached
 PSLOG_ALLOW_HOST_COMPILER:BOOL=$override
-PSLOG_NONSHIPPED_ELF_LINKER_FLAGS:STRING=-Wl,test-runtime
 CACHE
+    printf '%s\n' '-Wl,-rpath,/fixture/tool cache/lib' > "$scratch/config/pslog-local-link-options"
     if env -u CC -u CFLAGS -u LDFLAGS CXX="$explicit" \
         PATH="$scratch/bin:$PATH" INTEROP_SYSTEM="$system" \
         INTEROP_COMPILER_LOG="$log" INTEROP_EXECUTION_LOG="$executions" \
-        sh "$scratch/lua/scripts/runner.sh" "$scratch/config" 0.0.0 \
+        bash "$scratch/lua/scripts/runner.sh" "$scratch/config" 0.0.0 \
         "$scratch/rocks" "$scratch/sdk" > "$scratch/$name.output" 2>&1; then
         [[ -n "$expected" ]] || { printf '%s: unexpectedly succeeded\n' "$name" >&2; exit 1; }
         [[ $(grep -c '^ran$' "$executions") == 5 ]] || {
@@ -67,6 +72,9 @@ CACHE
         [[ $(grep -c "^$expected " "$log") == 3 ]] || {
             printf '%s: wrong C++ compiler selected\n' "$name" >&2; exit 1;
         }
+        if [[ "$system" == Linux ]]; then
+            [[ $(grep -c '^one rpath argument$' "$log") == 5 ]]
+        fi
     else
         [[ -z "$expected" ]] || { cat "$scratch/$name.output" >&2; exit 1; }
         grep -Fq 'configured C++ compiler is unavailable' "$scratch/$name.output"

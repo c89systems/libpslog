@@ -95,7 +95,7 @@ file(READ "${PSLOG_ROOT}/cmake/toolchains/pslog_bootlin.cmake" bootlin_toolchain
 if(bootlin_toolchain MATCHES "IS_EXECUTABLE")
     message(FATAL_ERROR "Bootlin toolchain validation must remain compatible with the CMake 3.21 minimum")
 endif()
-if(NOT lua_interop_runner MATCHES "PSLOG_NONSHIPPED_ELF_LINKER_FLAGS" OR
+if(NOT lua_interop_runner MATCHES "pslog-local-link-options" OR
    lua_interop_runner MATCHES "run_sysroot_binary\\.sh")
     message(FATAL_ERROR "Lua interop consumers must carry direct Bootlin ELF runtime metadata on Linux")
 endif()

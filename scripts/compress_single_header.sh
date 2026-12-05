@@ -4,11 +4,13 @@ set -euo pipefail
 header=$1
 archive=$2
 dist=${archive%/*}
-if [[ -L "$dist" ]]; then
-    printf 'refusing redirected single-header output directory: %s\n' "$dist" >&2
+if [[ -L "$dist" || -L "$archive" || -d "$archive" ]]; then
+    printf 'refusing redirected single-header output: %s\n' "$archive" >&2
     exit 1
 fi
 mkdir -p "$dist"
-trap 'rm -f -- "$archive.tmp"' EXIT
-gzip -n -9 -c "$header" >"$archive.tmp"
-mv -f -- "$archive.tmp" "$archive"
+temporary=$(mktemp "$archive.tmp.XXXXXXXX")
+trap 'rm -f -- "$temporary"' EXIT
+gzip -n -9 -c "$header" >"$temporary"
+chmod 644 "$temporary"
+mv -f -- "$temporary" "$archive"

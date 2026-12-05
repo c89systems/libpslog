@@ -6,6 +6,15 @@ endif()
 
 set(archive_name "libpslog-${PSLOG_VERSION}-${PSLOG_TARGET_ID}.tar.gz")
 string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" PSLOG_NUMERIC_VERSION "${PSLOG_VERSION}")
+if(PSLOG_NUMERIC_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.[0-9]+$")
+    set(pslog_major "${CMAKE_MATCH_1}")
+    set(pslog_minor "${CMAKE_MATCH_2}")
+    set(pslog_minimum "${pslog_major}.${pslog_minor}.0")
+    if(pslog_minor GREATER 0)
+        math(EXPR older_minor "${pslog_minor} - 1")
+        set(pslog_older_baseline "${pslog_major}.${older_minor}.0")
+    endif()
+endif()
 if("$ENV{PSLOG_VERIFY_DIST_SDK}" STREQUAL "1")
     set(archive "${PSLOG_ROOT}/dist/${archive_name}")
 else()
@@ -187,6 +196,9 @@ function(assert_archive_layout archive_path)
         message(FATAL_ERROR "SDK archive layout differs from the declared install payload: ${actual_files}")
     endif()
     if(PSLOG_TARGET_ID STREQUAL "arm64-apple-darwin")
+        if(NOT PSLOG_SHARED_SONAME STREQUAL "libpslog.${PSLOG_ABI_VERSION}.dylib")
+            message(FATAL_ERROR "SDK archive has unexpected Darwin ABI filename: ${PSLOG_SHARED_SONAME}")
+        endif()
         execute_process(COMMAND "${PSLOG_OTOOL}" -hv "${shared_lib}" "${static_lib}"
             OUTPUT_VARIABLE headers COMMAND_ERROR_IS_FATAL ANY)
         string(REGEX MATCHALL "MH_MAGIC[^\n]*" machines "${headers}")
@@ -195,6 +207,9 @@ function(assert_archive_layout archive_path)
             OUTPUT_VARIABLE identity COMMAND_ERROR_IS_FATAL ANY)
         string(FIND "${identity}" "\n@rpath/${PSLOG_SHARED_SONAME}\n" soname_offset)
     elseif(PSLOG_TARGET_ID MATCHES "linux")
+        if(NOT PSLOG_SHARED_SONAME STREQUAL "libpslog.so.${PSLOG_ABI_VERSION}")
+            message(FATAL_ERROR "SDK archive has unexpected ELF ABI filename: ${PSLOG_SHARED_SONAME}")
+        endif()
         execute_process(COMMAND "${PSLOG_READELF}" -h "${shared_lib}" "${static_lib}"
             OUTPUT_VARIABLE headers COMMAND_ERROR_IS_FATAL ANY)
         string(REGEX MATCHALL "Machine:[^\n]*" machines "${headers}")
@@ -278,11 +293,17 @@ function(assert_archive_layout archive_path)
 "cmake_minimum_required(VERSION 3.21)
 project(pslog_package_consumer C)
 list(APPEND CMAKE_FIND_ROOT_PATH \"${extracted_package_root}\")
-find_package(pslog 999999.0.0 CONFIG QUIET)
+find_package(pslog 999999.0.0 CONFIG QUIET PATHS \"${extracted_package_root}\" NO_DEFAULT_PATH)
 if(pslog_FOUND)
     message(FATAL_ERROR \"accepted an incompatible pslog version\")
 endif()
-find_package(pslog ${PSLOG_NUMERIC_VERSION} CONFIG REQUIRED)
+if(NOT \"${pslog_older_baseline}\" STREQUAL \"\")
+    find_package(pslog ${pslog_older_baseline} CONFIG QUIET PATHS \"${extracted_package_root}\" NO_DEFAULT_PATH)
+    if(pslog_FOUND)
+        message(FATAL_ERROR \"accepted pslog from a different minor release\")
+    endif()
+endif()
+find_package(pslog ${pslog_minimum} CONFIG REQUIRED)
 add_executable(pslog_package_consumer main.c \"${PSLOG_TEST_STACK_SOURCE}\")
 target_link_libraries(pslog_package_consumer PRIVATE pslog::pslog)
 target_compile_options(pslog_package_consumer PRIVATE -std=c89 -Wall -Wextra -Wpedantic -Werror)
@@ -292,7 +313,7 @@ add_executable(pslog_package_static main.c \"${PSLOG_TEST_STACK_SOURCE}\")
 target_link_libraries(pslog_package_static PRIVATE pslog::pslog_static)
 target_compile_options(pslog_package_static PRIVATE -std=c89 -Wall -Wextra -Wpedantic -Werror)
 pslog_configure_nonshipped_executable(pslog_package_static)
-separate_arguments(local_link_flags NATIVE_COMMAND \"${PSLOG_EXE_LINKER_FLAGS}\")
+separate_arguments(local_link_flags NATIVE_COMMAND \"\${PSLOG_PRODUCER_EXE_LINKER_FLAGS}\")
 target_link_options(pslog_package_consumer PRIVATE \${local_link_flags})
 target_link_options(pslog_package_static PRIVATE \${local_link_flags})
 add_executable(pslog_packaged_example \"${extracted_package_root}/share/doc/libpslog/example.c\" \"${PSLOG_TEST_STACK_SOURCE}\")
@@ -314,6 +335,7 @@ int main(void) {
         -DCMAKE_PREFIX_PATH=${extracted_package_root}
         -DCMAKE_C_COMPILER=${PSLOG_C_COMPILER}
         -DPSLOG_ALLOW_HOST_COMPILER=${PSLOG_ALLOW_HOST_COMPILER}
+        "-DPSLOG_PRODUCER_EXE_LINKER_FLAGS:STRING=${PSLOG_EXE_LINKER_FLAGS}"
     )
     if(DEFINED PSLOG_TOOLCHAIN_FILE AND NOT PSLOG_TOOLCHAIN_FILE STREQUAL "")
         list(APPEND cmake_consumer_configure_args
@@ -372,12 +394,18 @@ int main(void) {
         endforeach()
     endif()
     separate_arguments(local_flags NATIVE_COMMAND "${PSLOG_EXE_LINKER_FLAGS}")
+    list(APPEND local_flags ${PSLOG_LOCAL_LINK_OPTIONS})
     find_program(PKG_CONFIG_BIN NAMES pkg-config REQUIRED)
-    if(PKG_CONFIG_BIN)
+    foreach(linkage shared static)
+        set(pkg_options "")
+        if(linkage STREQUAL "static")
+            set(pkg_options --static)
+        endif()
+        set(pkg_consumer "${cmake_consumer_root}/pkg-config-${linkage}")
         execute_process(
             COMMAND "${CMAKE_COMMAND}" -E env
-                    "PKG_CONFIG_PATH=${extracted_package_root}/lib/pkgconfig"
-                    "${PKG_CONFIG_BIN}" --cflags --libs pslog
+                    "PKG_CONFIG_PATH=" "PKG_CONFIG_LIBDIR=${extracted_package_root}/lib/pkgconfig"
+                    "${PKG_CONFIG_BIN}" ${pkg_options} --cflags --libs pslog
             RESULT_VARIABLE pkg_config_result
             OUTPUT_VARIABLE pkg_config_flags
             ERROR_VARIABLE pkg_config_stderr
@@ -390,8 +418,15 @@ int main(void) {
         endif()
 
         separate_arguments(pkg_config_compile_flags NATIVE_COMMAND "${pkg_config_flags}")
+        if(linkage STREQUAL "static")
+            if(NOT "-pthread" IN_LIST pkg_config_compile_flags)
+                message(FATAL_ERROR "pkg-config --static omitted the SDK's thread flags: ${archive_path}")
+            endif()
+            # Explicitly select the archive when the SDK also includes a shared library.
+            list(TRANSFORM pkg_config_compile_flags REPLACE "^-lpslog$" "${static_lib}")
+        endif()
         execute_process(
-            COMMAND "${PSLOG_C_COMPILER}" -std=c89 -Wall -Wextra -Wpedantic -Werror "-o" "${cmake_consumer_root}/pkg-config-consumer"
+            COMMAND "${PSLOG_C_COMPILER}" -std=c89 -Wall -Wextra -Wpedantic -Werror -o "${pkg_consumer}"
                     "${cmake_consumer_root}/main.c" ${PSLOG_TEST_STACK_SOURCE} ${pkg_config_compile_flags}
                     ${local_flags} "-Wl,-rpath,${extracted_package_root}/lib"
             RESULT_VARIABLE pkg_config_compile_result
@@ -405,13 +440,13 @@ int main(void) {
                 "stderr:\n${pkg_config_compile_stderr}")
         endif()
         if(NOT PSLOG_CROSSCOMPILING OR PSLOG_NATIVE_EXECUTION OR runner)
-            assert_consumer_runtime("${cmake_consumer_root}/pkg-config-consumer")
-            execute_process(COMMAND ${runner} "${cmake_consumer_root}/pkg-config-consumer" RESULT_VARIABLE result)
+            assert_consumer_runtime("${pkg_consumer}")
+            execute_process(COMMAND ${runner} "${pkg_consumer}" RESULT_VARIABLE result)
             if(NOT result EQUAL 0)
                 message(FATAL_ERROR "pkg-config SDK consumer failed: ${result}")
             endif()
         endif()
-    endif()
+    endforeach()
 endfunction()
 
 assert_archive_layout("${archive}")

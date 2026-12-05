@@ -10,9 +10,10 @@ Build it in normal library mode:
 ./scripts/configure_cmake.sh --preset host
 cmake --build --preset host
 cd examples
+mapfile -t link_options < ../build/host/pslog-local-link-options
 "$(sed -n 's/^CMAKE_C_COMPILER:[^=]*=//p' ../build/host/CMakeCache.txt)" -I../build/host/generated/include -I../include \
   -o example example.c ../build/host/libpslog.a -pthread \
-  $(sed -n 's/^PSLOG_NONSHIPPED_ELF_LINKER_FLAGS:STRING=//p' ../build/host/CMakeCache.txt)
+  "${link_options[@]}"
 ./example
 ```
 
@@ -25,11 +26,12 @@ Build it in single-header mode:
 
 ```sh
 ./scripts/configure_cmake.sh --preset host
-cmake --build ../build/host --target package-single-header
+cmake --build build/host --target single-header
 cd examples
+mapfile -t link_options < ../build/host/pslog-local-link-options
 "$(sed -n 's/^CMAKE_C_COMPILER:[^=]*=//p' ../build/host/CMakeCache.txt)" -DPSLOG_EXAMPLE_SINGLE_HEADER=1 \
   -I../build/host/generated/include -o example example.c -pthread \
-  $(sed -n 's/^PSLOG_NONSHIPPED_ELF_LINKER_FLAGS:STRING=//p' ../build/host/CMakeCache.txt)
+  "${link_options[@]}"
 ./example
 ```
 

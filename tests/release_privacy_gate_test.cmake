@@ -134,6 +134,7 @@ execute_process(
         -DPSLOG_BINARY_DIR=${PSLOG_BINARY_DIR}
         -DPSLOG_VERSION=9.9.9
         -DPSLOG_DIST_DIR=${manifest_dist}
+        -DPSLOG_EXPECTED_SINGLE_HEADER=${clean_artifact}
         -P ${PSLOG_ROOT}/cmake/check_release_privacy.cmake
     RESULT_VARIABLE manifest_result
     OUTPUT_VARIABLE manifest_output
@@ -144,6 +145,17 @@ if(NOT manifest_result EQUAL 0)
         "release privacy gate rejected checksum-manifest-selected artifacts\n"
         "stdout:\n${manifest_output}\n"
         "stderr:\n${manifest_error}")
+endif()
+
+file(WRITE "${test_root}/different.h" "different header contents\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" "-DPSLOG_ROOT=${PSLOG_ROOT}"
+    "-DPSLOG_BINARY_DIR=${PSLOG_BINARY_DIR}" -DPSLOG_VERSION=9.9.9
+    "-DPSLOG_DIST_DIR=${manifest_dist}"
+    "-DPSLOG_EXPECTED_SINGLE_HEADER=${test_root}/different.h"
+    -P "${PSLOG_ROOT}/cmake/check_release_privacy.cmake"
+    RESULT_VARIABLE header_result ERROR_VARIABLE header_error)
+if(header_result EQUAL 0 OR NOT header_error MATCHES "shipped single header differs")
+    message(FATAL_ERROR "privacy gate accepted a different tested header: ${header_error}")
 endif()
 
 file(APPEND "${manifest_artifact}" "\n-- changed after checksums\n")

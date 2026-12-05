@@ -47,6 +47,7 @@ endif()
 separate_arguments(pslog_thread_libs NATIVE_COMMAND "${PSLOG_THREAD_LIBS}")
 separate_arguments(pslog_c_flags NATIVE_COMMAND "${PSLOG_C_FLAGS}")
 separate_arguments(pslog_exe_linker_flags NATIVE_COMMAND "${PSLOG_EXE_LINKER_FLAGS}")
+list(APPEND pslog_exe_linker_flags ${PSLOG_LOCAL_LINK_OPTIONS})
 
 set(library_compile_command
     "${PSLOG_C_COMPILER}"

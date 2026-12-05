@@ -1,9 +1,19 @@
+include("${CMAKE_CURRENT_LIST_DIR}/pslog_archive.cmake")
+
 set(archive_name "libpslog-${PSLOG_VERSION}-${PSLOG_TARGET_ID}")
 set(package_stage_root "${PSLOG_BINARY_DIR}/package/archive")
 set(package_root "${package_stage_root}/${archive_name}")
 if(DEFINED ENV{DESTDIR} AND NOT "$ENV{DESTDIR}" STREQUAL "")
     message(FATAL_ERROR "package generation requires DESTDIR unset; the archive owns its installation prefix")
 endif()
+if(NOT DEFINED PSLOG_ARCHIVE_DIR)
+    set(PSLOG_ARCHIVE_DIR "${PSLOG_ROOT}/dist")
+    set(archive_owner "${PSLOG_ROOT}")
+else()
+    set(archive_owner "${PSLOG_BINARY_DIR}")
+endif()
+pslog_require_archive_directory("${archive_owner}" "${PSLOG_ARCHIVE_DIR}")
+pslog_require_archive_directory("${PSLOG_BINARY_DIR}" "${package_stage_root}")
 if(NOT DEFINED PSLOG_TARGET_TOOL_DISCOVERY OR PSLOG_TARGET_TOOL_DISCOVERY STREQUAL "")
     message(FATAL_ERROR "PSLOG_TARGET_TOOL_DISCOVERY is required for package generation")
 endif()
@@ -54,39 +64,5 @@ if(DEFINED PSLOG_DISCOVERED_STRIP AND NOT PSLOG_DISCOVERED_STRIP STREQUAL "")
     endif()
 endif()
 
-if(NOT DEFINED PSLOG_ARCHIVE_DIR)
-    set(PSLOG_ARCHIVE_DIR "${PSLOG_ROOT}/dist")
-endif()
-file(MAKE_DIRECTORY "${PSLOG_ARCHIVE_DIR}")
-set(archive_base "${PSLOG_ARCHIVE_DIR}/${archive_name}.tar")
-set(archive "${archive_base}.gz")
-
-find_program(PSLOG_TAR_BIN NAMES gtar tar)
-find_program(PSLOG_GZIP_BIN NAMES gzip)
-if(NOT PSLOG_TAR_BIN)
-    message(FATAL_ERROR "failed to find tar for archive creation")
-endif()
-if(NOT PSLOG_GZIP_BIN)
-    message(FATAL_ERROR "failed to find gzip for archive creation")
-endif()
-
-file(REMOVE "${archive_base}" "${archive}")
-execute_process(
-    COMMAND "${PSLOG_TAR_BIN}" -cf "${archive_base}" --format=gnu
-        --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner
-        --mode=u=rwX,go=rX "${archive_name}"
-    WORKING_DIRECTORY "${package_stage_root}"
-    RESULT_VARIABLE tar_result
-)
-if(NOT tar_result EQUAL 0)
-    message(FATAL_ERROR "failed to create package tar archive")
-endif()
-
-file(REMOVE "${archive}")
-execute_process(
-    COMMAND "${PSLOG_GZIP_BIN}" -n -9 -f "${archive_base}"
-    RESULT_VARIABLE gzip_result
-)
-if(NOT gzip_result EQUAL 0)
-    message(FATAL_ERROR "failed to gzip package archive")
-endif()
+pslog_write_tar_gz("${PSLOG_ARCHIVE_DIR}/${archive_name}.tar.gz"
+    "${package_stage_root}" "${archive_name}")

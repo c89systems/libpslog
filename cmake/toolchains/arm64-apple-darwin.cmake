@@ -83,12 +83,12 @@ foreach(_pslog_required_tool
     endif()
 endforeach()
 
-set(_pslog_darwin_linker_flag "--ld-path=${CMAKE_LINKER}")
+set(_pslog_darwin_linker_flag "\"--ld-path=${CMAKE_LINKER}\"")
 foreach(_pslog_linker_flags
         CMAKE_EXE_LINKER_FLAGS
         CMAKE_SHARED_LINKER_FLAGS
         CMAKE_MODULE_LINKER_FLAGS)
-    string(REGEX REPLACE "(^| )--ld-path=[^ ]+" " " _pslog_clean_linker_flags
+    string(REGEX REPLACE "(^| )(\"--ld-path=[^\"]+\"|--ld-path=[^ ]+)" " " _pslog_clean_linker_flags
         "${${_pslog_linker_flags}}")
     string(REGEX REPLACE "(^| )-fuse-ld=[^ ]+" " " _pslog_clean_linker_flags
         "${_pslog_clean_linker_flags}")

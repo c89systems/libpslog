@@ -5,7 +5,7 @@ repo_root=$1
 work=$(mktemp -d "$repo_root/build/release-matrix-test.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/scripts" "$work/cmake" "$work/bin"
-cp "$repo_root/scripts/"{run_linux_release_matrix,require-host-bash}.sh "$work/scripts/"
+cp "$repo_root/scripts/"{run_linux_release_matrix,require-host-bash,require-release-compiler}.sh "$work/scripts/"
 cp "$repo_root/cmake/release-targets.txt" "$work/cmake/"
 printf '%s\n' '#!/bin/sh' 'shift; exec "$@"' >"$work/scripts/run_timed.sh"
 printf '%s\n' '#!/bin/sh' 'test "$*" = "ensure arm64-apple-darwin" && test "${DARWIN_READY:-0}" = 1' >"$work/scripts/cpkt-toolchains.sh"
@@ -20,6 +20,14 @@ done
 chmod +x "$work/scripts/"*.sh "$work/bin/"*
 export MATRIX_TRACE="$work/trace" EXPECTED_LUA_ROCKS="$work/bin/custom-luarocks"
 export LUA_ROCKS="$EXPECTED_LUA_ROCKS" PATH="$work/bin:$PATH"
+unset PSLOG_ALLOW_HOST_COMPILER
+
+if DARWIN_READY=1 PSLOG_ALLOW_HOST_COMPILER=ON "$work/scripts/run_linux_release_matrix.sh" >"$work/output" 2>&1 ||
+    [[ -e "$MATRIX_TRACE" ]]; then
+    printf 'developer compiler override reached a release matrix producer\n' >&2
+    exit 1
+fi
+grep -Fq 'forbid the developer host compiler override' "$work/output"
 
 if "$work/scripts/run_linux_release_matrix.sh" >"$work/output" 2>&1 || [[ -e "$MATRIX_TRACE" ]]; then
     printf 'missing Darwin prerequisites did not stop the matrix before producers\n' >&2

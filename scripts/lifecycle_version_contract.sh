@@ -26,11 +26,7 @@ fi
 [[ "$branch" == "$default_branch" ]] || die "release must run on default branch $default_branch; HEAD is on $branch"
 [[ -z "$(git -C "$repo_root" status --porcelain=v1 -uall)" ]] || die 'release requires a clean committed worktree'
 [[ -z "${PSLOG_VERSION_OVERRIDE:-}" ]] || die 'release forbids a candidate version override'
-host_compiler_override=${PSLOG_ALLOW_HOST_COMPILER:-}
-case "${host_compiler_override,,}" in
-  ''|0|off|no|false|n|ignore|notfound|*-notfound) ;;
-  *) die 'release forbids the developer host compiler override' ;;
-esac
+bash "$repo_root/scripts/require-release-compiler.sh"
 
 exact_tags=()
 while IFS= read -r tag; do

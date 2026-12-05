@@ -24,8 +24,6 @@ LUA_RELEASE_STAGE_DIR := $(LUA_RELEASE_PACK_DIR)/$(LUA_RELEASE_STAGE_NAME)
 LUA_RELEASE_MANIFEST := lua/RELEASE_MANIFEST.in
 LUA_RELEASE_STAGE_SCRIPT := lua/scripts/stage_release_sources.sh
 LUA_RELEASE_STAGE_INPUTS = $(LUA_RELEASE_MANIFEST) $(shell sed '/^\#/d' "$(LUA_RELEASE_MANIFEST)")
-LUA_RELEASE_PACK_SOURCE_TAR := $(LUA_RELEASE_PACK_DIR)/$(LUA_RELEASE_STAGE_NAME).tar
-LUA_RELEASE_PACK_SOURCE_TARBALL := $(LUA_RELEASE_PACK_SOURCE_TAR).gz
 LUA_RELEASE_SOURCE_TARBALL := $(LUA_DIST_DIR)/$(LUA_RELEASE_STAGE_NAME).tar.gz
 LUA_RELEASE_PACK_ROCKSPEC := $(LUA_RELEASE_PACK_DIR)/lua-pslog-$(LUA_RELEASE_VERSION)-1.rockspec
 LUA_RELEASE_ROCK := $(LUA_DIST_DIR)/lua-pslog-$(LUA_RELEASE_VERSION)-1.src.rock
@@ -61,7 +59,6 @@ GO_CKVFMT_WRAPPERS := gobencher/benchmark/cpslog_kvfmt_generated.go
 HOST_GENERATED_VERSION_HEADER := build/host/generated/include/pslog_version.h
 HOST_C_COMPILER = $(shell sed -n 's/^CMAKE_C_COMPILER:[^=]*=//p' build/host/CMakeCache.txt | head -n 1)
 HOST_CXX_COMPILER = $(shell cxx=$$(sed -n 's/^CMAKE_CXX_COMPILER:[^=]*=//p' build/host/CMakeCache.txt | head -n 1); override=$$(sed -n 's/^PSLOG_ALLOW_HOST_COMPILER:[^=]*=//p' build/host/CMakeCache.txt | tail -n 1); if [ -n "$$cxx" ]; then printf '%s\n' "$$cxx"; elif [ "$$(uname -s)" = Darwin ] || [ "$$override" = 1 ] || [ "$$override" = ON ] || [ "$$override" = TRUE ] || [ "$$override" = YES ]; then command -v c++ 2>/dev/null || true; fi)
-HOST_ELF_LINKER_FLAGS = $(shell sed -n 's/^PSLOG_NONSHIPPED_ELF_LINKER_FLAGS:STRING=//p' build/$(HOST_PRESET)/CMakeCache.txt 2>/dev/null | tail -n 1)
 
 BENCH_ITERS ?= 200000
 FUZZ_TIME ?= 30
@@ -118,12 +115,14 @@ RELEASE_TIMING_FILE := $(CURDIR)/build/release-timings.tsv
 	verify-release-privacy \
 	lifecycle-version-contract \
 	release-matrix \
+	require-release-compiler \
 	finalize-slice \
 	release-pipeline \
 	prerelease \
 	prerelease-hardening \
 	print-release-version \
 	release-lua-artifacts \
+	lua-release-dist \
 	lua-env \
 	lua-rock \
 	lua-test \
@@ -340,7 +339,10 @@ finalize-slice: format clangd build-host
 	./scripts/configure_cmake.sh --preset $(HOST_PRESET)
 	ctest --test-dir build/$(HOST_PRESET) -R '^(pslog_tests|pslog_single_header_tests|example_integration_test|public_symbol_visibility_test|darwin_linker_route_test)$$' --output-on-failure --stop-on-failure --no-tests=error
 
-release-pipeline: format-check test valgrind fuzz-smoke gobencher-tests lua-test perf-gate release-matrix
+require-release-compiler:
+	bash scripts/require-release-compiler.sh
+
+release-pipeline: require-release-compiler format-check test valgrind fuzz-smoke gobencher-tests lua-test perf-gate release-matrix
 
 prerelease: release-pipeline
 
@@ -349,7 +351,10 @@ prerelease-hardening: prerelease fuzz-long
 print-release-version:
 	@./lua/scripts/release_version.sh
 
-release-lua-artifacts: $(LUA_RELEASE_ROCKSPEC) $(LUA_RELEASE_SOURCE_TARBALL) $(LUA_RELEASE_ROCK)
+release-lua-artifacts: lua-release-dist $(LUA_RELEASE_ROCKSPEC) $(LUA_RELEASE_SOURCE_TARBALL) $(LUA_RELEASE_ROCK)
+
+lua-release-dist:
+	@test ! -L "$(LUA_DIST_DIR)" || { printf '%s\n' 'Refusing redirected Lua release output directory.' >&2; exit 1; }
 
 $(LUA_RELEASE_PACK_DIR):
 	mkdir -p "$(LUA_RELEASE_PACK_DIR)"
@@ -365,13 +370,12 @@ $(LUA_RELEASE_ROCKSPEC): $(LUA_ROCK_SOURCES) Makefile | $(LUA_DIST_DIR)
 	./lua/scripts/render_release_rockspec.sh "$(LUA_RELEASE_VERSION)" "$(LUA_RELEASE_ROCKSPEC)"
 
 $(LUA_RELEASE_PACK_ROCKSPEC): Makefile $(LUA_RELEASE_STAGE_DIR)
-	cd "$(LUA_RELEASE_STAGE_DIR)" && ./lua/scripts/render_release_rockspec.sh "$(LUA_RELEASE_VERSION)" "../$(notdir $(LUA_RELEASE_PACK_ROCKSPEC))" "file://$(notdir $(LUA_RELEASE_PACK_SOURCE_TARBALL))" ""
+	cd "$(LUA_RELEASE_STAGE_DIR)" && ./lua/scripts/render_release_rockspec.sh "$(LUA_RELEASE_VERSION)" "../$(notdir $(LUA_RELEASE_PACK_ROCKSPEC))" "file://$(notdir $(LUA_RELEASE_SOURCE_TARBALL))" ""
 
-$(LUA_RELEASE_SOURCE_TARBALL): $(LUA_RELEASE_STAGE_DIR) | $(LUA_DIST_DIR)
-	rm -f "$(LUA_RELEASE_PACK_SOURCE_TAR)" "$(LUA_RELEASE_PACK_SOURCE_TARBALL)"
-	cd "$(LUA_RELEASE_PACK_DIR)" && "$$(command -v gtar || command -v tar)" -cf "$(notdir $(LUA_RELEASE_PACK_SOURCE_TAR))" --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX "$(LUA_RELEASE_STAGE_NAME)"
-	gzip -n -9 -f "$(LUA_RELEASE_PACK_SOURCE_TAR)"
-	cp "$(LUA_RELEASE_PACK_SOURCE_TARBALL)" "$(LUA_RELEASE_SOURCE_TARBALL)"
+$(LUA_RELEASE_SOURCE_TARBALL): $(LUA_RELEASE_STAGE_DIR) cmake/pslog_archive.cmake | $(LUA_DIST_DIR)
+	cmake "-DPSLOG_ROOT=$(CURDIR)" "-DPSLOG_ARCHIVE=$(CURDIR)/$@" \
+		"-DPSLOG_ARCHIVE_PARENT=$(CURDIR)/$(LUA_RELEASE_PACK_DIR)" \
+		"-DPSLOG_ARCHIVE_ENTRY=$(LUA_RELEASE_STAGE_NAME)" -P cmake/pslog_archive.cmake
 
 $(LUA_RELEASE_ROCK): $(LUA_RELEASE_PACK_ROCKSPEC) $(LUA_RELEASE_ROCKSPEC) $(LUA_RELEASE_SOURCE_TARBALL) lua/scripts/pack_source_rock.sh
 	./lua/scripts/pack_source_rock.sh "$(LUA_ROCKS)" "$(CURDIR)/$(LUA_RELEASE_PACK_ROCKSPEC)" "$(CURDIR)/$(LUA_RELEASE_SOURCE_TARBALL)" "$(CURDIR)/$@"
@@ -410,7 +414,8 @@ $(GO_PRODUCTION_DATASET): $(HOST_GENERATED_VERSION_HEADER) $(GO_PRODUCTION_DATAS
 	@set -eu; tmp_bin="$$(mktemp "$(CURDIR)/build/.gen_go_production_dataset.XXXXXX")"; tmp_output="$$(mktemp "$(CURDIR)/build/.gen_go_production_dataset_output.XXXXXX")"; \
 	trap 'rm -f "$$tmp_bin" "$$tmp_output"' EXIT; \
 	rm -f "$$tmp_bin"; \
-		"$(HOST_C_COMPILER)" -std=c99 -O2 -I"$(CURDIR)" -I"$(CURDIR)/include" -I"$(CURDIR)/build/host/generated/include" "$(GO_PRODUCTION_DATASET_TOOL)" "$(GO_PRODUCTION_DATASET_SOURCE)" $(foreach flag,$(HOST_ELF_LINKER_FLAGS),'$(flag)') -o "$$tmp_bin"; \
+	mapfile -t link_options < "build/$(HOST_PRESET)/pslog-local-link-options"; \
+		"$(HOST_C_COMPILER)" -std=c99 -O2 -I"$(CURDIR)" -I"$(CURDIR)/include" -I"$(CURDIR)/build/host/generated/include" "$(GO_PRODUCTION_DATASET_TOOL)" "$(GO_PRODUCTION_DATASET_SOURCE)" "$${link_options[@]}" -o "$$tmp_bin"; \
 		"$$tmp_bin" >"$$tmp_output"; \
 	mv "$$tmp_output" "$(GO_PRODUCTION_DATASET)"
 

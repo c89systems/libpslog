@@ -27,10 +27,12 @@ export GOTMPDIR="${GOTMPDIR:-$repo_root/build/go-tmp}"
 mkdir -p "$GOTMPDIR"
 flags=()
 if [[ $(uname -s) == Linux ]]; then
-    runtime=$(read_cache PSLOG_NONSHIPPED_ELF_LINKER_FLAGS)
+    mapfile -t runtime < "${cache%/*}/pslog-local-link-options"
     export CGO_ENABLED=1
-    if [[ -n "$runtime" ]]; then
-        flags=("-ldflags=-linkmode=external -extldflags '$runtime'")
+    if ((${#runtime[@]})); then
+        # Go parses -ldflags, then its linker parses -extldflags separately.
+        printf -v external_flags '"%s" ' "${runtime[@]}"
+        flags=("-ldflags=-linkmode=external '-extldflags=$external_flags'")
     elif [[ ! "$host_compiler_override" =~ ^(1|ON|TRUE|YES)$ ]]; then
         echo 'Missing Bootlin executable runtime flags' >&2
         exit 1

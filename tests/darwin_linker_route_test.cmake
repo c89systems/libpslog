@@ -6,7 +6,7 @@ if(NOT DEFINED PSLOG_ROOT)
 endif()
 
 set(test_root "${PSLOG_BINARY_DIR}/darwin-linker-route-test")
-set(fake_osxcross_root "${test_root}/osxcross")
+set(fake_osxcross_root "${test_root}/osxcross with spaces")
 set(fake_bin "${fake_osxcross_root}/bin")
 set(fake_host "arm64-apple-darwin25.4")
 set(fake_ld "${fake_bin}/${fake_host}-ld")

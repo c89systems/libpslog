@@ -38,6 +38,7 @@ exec cmake \
   -DPSLOG_ROOT="$repo_root" \
   -DPSLOG_BINARY_DIR="$build_dir" \
   -DPSLOG_VERSION="$version" \
+  -DPSLOG_EXPECTED_SINGLE_HEADER="$build_dir/generated/include/pslog_single_header.h" \
   -DPSLOG_READELF="$linux_readelf" \
   -DPSLOG_OTOOL="$OTOOL" \
   -P "$repo_root/cmake/check_release_privacy.cmake"

@@ -13,7 +13,7 @@ if(NOT makefile MATCHES "release:\n[ \t]*\\$\\(MAKE\\) lifecycle-version-contrac
     message(FATAL_ERROR "release must verify the version contract before cleaning and invoking the shared release-pipeline")
 endif()
 
-if(NOT makefile MATCHES "release-pipeline: format-check test valgrind fuzz-smoke gobencher-tests lua-test perf-gate release-matrix")
+if(NOT makefile MATCHES "release-pipeline: require-release-compiler format-check test valgrind fuzz-smoke gobencher-tests lua-test perf-gate release-matrix")
     message(FATAL_ERROR "the release pipeline is missing required serial phases")
 endif()
 

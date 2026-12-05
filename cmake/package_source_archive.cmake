@@ -1,3 +1,5 @@
+include("${CMAKE_CURRENT_LIST_DIR}/pslog_archive.cmake")
+
 if(NOT DEFINED PSLOG_ROOT)
     message(FATAL_ERROR "PSLOG_ROOT is required")
 endif()
@@ -13,20 +15,17 @@ set(source_name "libpslog-${PSLOG_VERSION}")
 set(stage_root "${PSLOG_BINARY_DIR}/package/source")
 set(source_root "${stage_root}/${source_name}")
 set(stage_archive "${stage_root}/${source_name}.stage.tar")
-set(source_tar "${dist_dir}/${source_name}.tar")
-set(source_archive "${source_tar}.gz")
+set(source_archive "${dist_dir}/${source_name}.tar.gz")
+pslog_require_archive_directory("${PSLOG_ROOT}" "${dist_dir}")
+pslog_require_archive_directory("${PSLOG_BINARY_DIR}" "${stage_root}")
 
 find_program(PSLOG_GIT_BIN NAMES git)
 find_program(PSLOG_TAR_BIN NAMES gtar tar)
-find_program(PSLOG_GZIP_BIN NAMES gzip)
 if(NOT PSLOG_GIT_BIN)
     message(FATAL_ERROR "failed to find git for source archive generation")
 endif()
 if(NOT PSLOG_TAR_BIN)
     message(FATAL_ERROR "failed to find tar for source archive generation")
-endif()
-if(NOT PSLOG_GZIP_BIN)
-    message(FATAL_ERROR "failed to find gzip for source archive generation")
 endif()
 
 file(REAL_PATH "${PSLOG_ROOT}" physical_root)
@@ -119,23 +118,4 @@ string(APPEND release_manifest "RELEASE_MANIFEST\n")
 file(WRITE "${source_root}/VERSION" "${PSLOG_VERSION}\n")
 file(WRITE "${source_root}/RELEASE_MANIFEST" "${release_manifest}")
 
-file(MAKE_DIRECTORY "${dist_dir}")
-file(REMOVE "${source_tar}" "${source_archive}")
-execute_process(
-    COMMAND "${PSLOG_TAR_BIN}" -cf "${source_tar}" --format=gnu
-        --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner
-        --mode=u=rwX,go=rX "${source_name}"
-    WORKING_DIRECTORY "${stage_root}"
-    RESULT_VARIABLE tar_result
-)
-if(NOT tar_result EQUAL 0)
-    message(FATAL_ERROR "failed to create source archive")
-endif()
-
-execute_process(
-    COMMAND "${PSLOG_GZIP_BIN}" -n -9 -f "${source_tar}"
-    RESULT_VARIABLE gzip_result
-)
-if(NOT gzip_result EQUAL 0)
-    message(FATAL_ERROR "failed to gzip source archive")
-endif()
+pslog_write_tar_gz("${source_archive}" "${stage_root}" "${source_name}")

@@ -1,5 +1,5 @@
-#!/usr/bin/env sh
-set -eu
+#!/usr/bin/env bash
+set -euo pipefail
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "${script_dir}/../.." && pwd)
@@ -54,23 +54,23 @@ if [ ! -f "${sdk_include_dir}/pslog.h" ] || [ -z "${sdk_shared_lib}" ]; then
 fi
 case "$(uname -s)" in
     Darwin)
-        lua_dynamic_loader_libs=""
+        lua_dynamic_loader_libs=()
         private_rpath="-Wl,-rpath,"
         ;;
     *)
-        lua_dynamic_loader_libs="-ldl"
+        lua_dynamic_loader_libs=(-ldl)
         private_rpath="-Wl,--disable-new-dtags,-rpath,"
         ;;
 esac
 lua_cflags="-I${lua_include_dir}"
-lua_libs="-L${lua_lib_dir} -llua -lm ${lua_dynamic_loader_libs}"
-elf_linker_flags=
+lua_libs=("-L${lua_lib_dir}" -llua -lm "${lua_dynamic_loader_libs[@]}")
+elf_linker_flags=()
 stack_source=
 if [ "$(uname -s)" != Darwin ]; then
-    elf_linker_flags=$(sed -n 's/^PSLOG_NONSHIPPED_ELF_LINKER_FLAGS:STRING=//p' "${cache_file}" | tail -n 1)
+    mapfile -t elf_linker_flags < "$build_dir/pslog-local-link-options"
     host_compiler_override=$(sed -n 's/^PSLOG_ALLOW_HOST_COMPILER:[^=]*=//p' "${cache_file}" | tail -n 1)
     case "${host_compiler_override}" in 1|ON|TRUE|YES) host_compiler_override=ON ;; *) host_compiler_override=OFF ;; esac
-    if [ -z "${elf_linker_flags}" ] && [ "${host_compiler_override}" != ON ]; then
+    if ((${#elf_linker_flags[@]} == 0)) && [ "${host_compiler_override}" != ON ]; then
         printf 'lua interop embedder test: missing Bootlin ELF runtime flags in %s\n' "${cache_file}" >&2
         exit 1
     fi
@@ -96,11 +96,11 @@ fi
     -DPSLOG_VERSION_STRING=\"${version}\" \
     -I"${sdk_include_dir}" \
     -I"${facade_root}/include" \
-    ${lua_cflags} \
+    "${lua_cflags}" \
     "${repo_root}/tests/lua_interop_embedder_test.c" \
     "${facade_root}/lua/src/pslog_lua.c" \
     "$@" \
-    -L"${sdk_lib_dir}" -lpslog ${lua_libs} -pthread ${ldflags} ${elf_linker_flags} \
+    -L"${sdk_lib_dir}" -lpslog "${lua_libs[@]}" -pthread ${ldflags} "${elf_linker_flags[@]}" \
     "${private_rpath}${sdk_lib_dir}" \
     -o "${test_bin}"
 
@@ -126,7 +126,7 @@ installed_consumer_src="${repo_root}/tests/lua_interop_installed_consumer.c"
 # Build the facade once for an embedding consumer of the installed static SDK.
 "${cc_bin}" -std=c99 -Wall -Wextra -Werror ${cflags} \
     -D_POSIX_C_SOURCE=200809L -DPSLOG_VERSION_STRING=\"${version}\" \
-    -I"${installed_header_dir}" -I"${sdk_include_dir}" ${lua_cflags} \
+    -I"${installed_header_dir}" -I"${sdk_include_dir}" "${lua_cflags}" \
     -c "${facade_root}/lua/src/pslog_lua.c" -o "${out_dir}/facade.o"
 
 cxx_bin="${CXX:-}"
@@ -156,7 +156,7 @@ for language in c89 c++; do
         language_flags="-x c++ -std=c++11 -Wpedantic"
     fi
     "${compiler}" ${language_flags} -Wall -Wextra -Werror ${cflags} \
-        -I"${installed_header_dir}" -I"${sdk_include_dir}" ${lua_cflags} \
+        -I"${installed_header_dir}" -I"${sdk_include_dir}" "${lua_cflags}" \
         -c "${installed_consumer_src}" -o "${out_dir}/consumer.o"
     for linkage in shared static; do
         if [ "${linkage}" = shared ]; then
@@ -167,7 +167,7 @@ for language in c89 c++; do
             core="${sdk_lib_dir}/libpslog.a"
         fi
         "${compiler}" "${out_dir}/consumer.o" "${facade}" "${core}" "$@" \
-            ${lua_libs} -pthread ${ldflags} ${elf_linker_flags} \
+            "${lua_libs[@]}" -pthread ${ldflags} "${elf_linker_flags[@]}" \
             "${private_rpath}${sdk_lib_dir}" \
             "${private_rpath}$(dirname "${installed_core}")" \
             -o "${installed_consumer_bin}"
