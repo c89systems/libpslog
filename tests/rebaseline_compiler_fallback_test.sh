@@ -37,7 +37,8 @@ make_cxx=$(make -C "$repo_root" -s --eval 'print-host-cxx: ; @printf "%s\\n" "$(
 scratch=$(mktemp -d "$repo_root/build/local-go-compiler-test.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$CXX" > "$PSLOG_LOCAL_GO_CXX"' > "$scratch/go"
-chmod +x "$scratch/go"
+printf '%s\n' '#!/bin/sh' 'echo "Go version must not read native build inputs" >&2' 'exit 1' > "$scratch/cmake"
+chmod +x "$scratch/go" "$scratch/cmake"
 PSLOG_LOCAL_GO_CXX="$scratch/cxx" PATH="$scratch:$PATH" "$repo_root/scripts/local-go.sh" version
 [[ "$(cat "$scratch/cxx")" == "$cxx" ]] || {
     printf 'local-go host C++ compiler mismatch: %s\n' "$(cat "$scratch/cxx")" >&2
@@ -52,9 +53,10 @@ printf '%s\n' '#!/usr/bin/env bash' \
 printf '%s\n' '#!/usr/bin/env bash' \
     'printf "%s\\n" "$@" > "$PSLOG_LOCAL_GO_ARGS"' \
     > "$scratch/go"
+printf '%s\n' '#!/bin/sh' 'echo "fixture native inputs"' > "$scratch/cmake"
 chmod +x "$scratch/uname" "$scratch/go"
-PSLOG_LOCAL_GO_ARGS="$scratch/darwin-args" PATH="$scratch:$PATH" "$repo_root/scripts/local-go.sh" version
-cmp -s <(printf '%s\n' version) "$scratch/darwin-args" || {
+PSLOG_LOCAL_GO_ARGS="$scratch/darwin-args" PATH="$scratch:$PATH" "$repo_root/scripts/local-go.sh" build ./...
+cmp -s <(printf '%s\n' build ./...) "$scratch/darwin-args" || {
     printf 'local-go did not preserve an empty runtime flag list on Darwin\n' >&2
     exit 1
 }

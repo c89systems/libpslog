@@ -8,7 +8,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND
         CACHE FILEPATH "Native toolchain policy" FORCE)
 endif()
 
-project(libpslog VERSION ${PSLOG_PROJECT_VERSION_CORE} LANGUAGES C)
+project(libpslog VERSION ${PSLOG_RESOLVED_VERSION} LANGUAGES C)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -1046,14 +1046,11 @@ configure_file(cmake/pslogConfig.cmake.in "${PSLOG_PACKAGE_METADATA_DIR}/pslogCo
 file(GENERATE OUTPUT "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfig.cmake"
     INPUT "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfig.cmake.in")
 include(CMakePackageConfigHelpers)
-write_basic_package_version_file("${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersionCore.cmake"
+write_basic_package_version_file("${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersion.cmake"
     VERSION "${PROJECT_VERSION}" COMPATIBILITY SameMinorVersion)
-configure_file(cmake/pslogConfigVersion.cmake.in
-    "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersion.cmake" @ONLY)
 install(FILES "${PSLOG_PACKAGE_METADATA_DIR}/pslog.pc" DESTINATION lib/pkgconfig)
 install(FILES "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfig.cmake"
-    "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersion.cmake"
-    "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersionCore.cmake" DESTINATION lib/cmake/pslog)
+    "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersion.cmake" DESTINATION lib/cmake/pslog)
 install(FILES LICENSE examples/example.c DESTINATION share/doc/libpslog)
 install(FILES cmake/README.sdk.md DESTINATION share/doc/libpslog RENAME README.md)
 
@@ -1071,7 +1068,6 @@ if(CMAKE_CURRENT_BINARY_DIR STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/build/host"
         DEPENDS pslog_shared pslog_static include/pslog.h "${PSLOG_GENERATED_VERSION_HEADER}"
             "${PSLOG_PACKAGE_METADATA_DIR}/pslog.pc" "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfig.cmake"
             "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersion.cmake"
-            "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersionCore.cmake"
             LICENSE examples/example.c cmake/README.sdk.md
         VERBATIM)
     add_custom_target(stage-lua-sdk DEPENDS "${PSLOG_LUA_SDK_PREFIX}/.installed.stamp")

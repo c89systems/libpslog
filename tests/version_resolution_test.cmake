@@ -98,7 +98,7 @@ endif()
 
 file(READ "${tagged_output}" tagged_probe_contents)
 string(STRIP "${tagged_probe_contents}" tagged_probe_contents)
-if(NOT tagged_probe_contents STREQUAL "1.2.3|1.2.3|1|2|3")
+if(NOT tagged_probe_contents STREQUAL "1.2.3")
     message(FATAL_ERROR
         "expected exact v-tag to resolve to 1.2.3, got '${tagged_probe_contents}'")
 endif()
@@ -116,28 +116,39 @@ if(NOT tagged_make_probe_result EQUAL 0 OR NOT tagged_make_probe_output STREQUAL
         "expected Make version resolver to select lightweight v1.2.3, got '${tagged_make_probe_output}': ${tagged_make_probe_error}")
 endif()
 
-set(build_metadata_output "${test_root}/build-metadata.txt")
+set(candidate_output "${test_root}/candidate.txt")
 execute_process(
     COMMAND "${CMAKE_COMMAND}"
         -DPSLOG_ROOT=${PSLOG_ROOT}
         -DPSLOG_VERSION_SOURCE_DIR=${repo_dir}
-        -DPSLOG_VERSION_OVERRIDE=1.2.3+build.1
-        -DPSLOG_VERSION_PROBE_OUTPUT=${build_metadata_output}
+        -DPSLOG_VERSION_OVERRIDE=2.3.4
+        -DPSLOG_VERSION_PROBE_OUTPUT=${candidate_output}
         -P ${PSLOG_ROOT}/tests/version_resolution_probe.cmake
-    RESULT_VARIABLE build_metadata_probe_result
-    ERROR_VARIABLE build_metadata_probe_error
+    RESULT_VARIABLE candidate_probe_result
+    ERROR_VARIABLE candidate_probe_error
 )
-if(NOT build_metadata_probe_result EQUAL 0)
-    message(FATAL_ERROR
-        "build metadata version override failed unexpectedly: ${build_metadata_probe_error}")
+if(NOT candidate_probe_result EQUAL 0)
+    message(FATAL_ERROR "candidate version override failed: ${candidate_probe_error}")
 endif()
 
-file(READ "${build_metadata_output}" build_metadata_probe_contents)
-string(STRIP "${build_metadata_probe_contents}" build_metadata_probe_contents)
-if(NOT build_metadata_probe_contents STREQUAL "1.2.3+build.1|1.2.3|1|2|3")
-    message(FATAL_ERROR
-        "expected build metadata override to resolve to 1.2.3+build.1, got '${build_metadata_probe_contents}'")
+file(STRINGS "${candidate_output}" candidate_probe_contents)
+if(NOT candidate_probe_contents STREQUAL "2.3.4")
+    message(FATAL_ERROR "expected the candidate override to resolve to 2.3.4, got '${candidate_probe_contents}'")
 endif()
+
+foreach(invalid_override IN ITEMS "1.2.3;invalid" "1.2.3+build.1" "1.2.3-rc.1")
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}"
+            "-DPSLOG_VERSION_SOURCE_DIR=${repo_dir}"
+            "-DPSLOG_VERSION_OVERRIDE=${invalid_override}"
+            -P "${PSLOG_ROOT}/cmake/pslog_version.cmake"
+        RESULT_VARIABLE malformed_override_result
+        ERROR_VARIABLE malformed_override_error
+    )
+    if(malformed_override_result EQUAL 0 OR NOT malformed_override_error MATCHES "invalid candidate")
+        message(FATAL_ERROR "CMake accepted or misreported version '${invalid_override}': ${malformed_override_error}")
+    endif()
+endforeach()
 
 set(nested_source_dir "${repo_dir}/nested-source-with-version")
 set(nested_source_version_output "${test_root}/nested-source-version.txt")
@@ -158,7 +169,7 @@ endif()
 
 file(READ "${nested_source_version_output}" nested_source_version_probe_contents)
 string(STRIP "${nested_source_version_probe_contents}" nested_source_version_probe_contents)
-if(NOT nested_source_version_probe_contents STREQUAL "4.5.6|4.5.6|4|5|6")
+if(NOT nested_source_version_probe_contents STREQUAL "4.5.6")
     message(FATAL_ERROR
         "expected nested non-git VERSION file to resolve to 4.5.6, got '${nested_source_version_probe_contents}'")
 endif()
@@ -245,7 +256,7 @@ endif()
 
 file(READ "${untagged_output}" untagged_probe_contents)
 string(STRIP "${untagged_probe_contents}" untagged_probe_contents)
-if(NOT untagged_probe_contents STREQUAL "0.0.0|0.0.0|0|0|0")
+if(NOT untagged_probe_contents STREQUAL "0.0.0")
     message(FATAL_ERROR
         "expected untagged commit to resolve to 0.0.0, got '${untagged_probe_contents}'")
 endif()
@@ -269,7 +280,7 @@ endif()
 
 file(READ "${source_version_output}" source_version_probe_contents)
 string(STRIP "${source_version_probe_contents}" source_version_probe_contents)
-if(NOT source_version_probe_contents STREQUAL "4.5.6|4.5.6|4|5|6")
+if(NOT source_version_probe_contents STREQUAL "4.5.6")
     message(FATAL_ERROR
         "expected non-git VERSION file to resolve to 4.5.6, got '${source_version_probe_contents}'")
 endif()

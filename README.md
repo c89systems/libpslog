@@ -389,7 +389,7 @@ commit signature, exactly one lightweight `vX.Y.Z` tag on `HEAD`, and no
 candidate-version or developer-compiler override. It then verifies Make/CMake
 version agreement without creating tags or generated state. Rehearse a
 committed development candidate with `make prerelease`. Untagged candidates
-resolve to `0.0.0` unless `PSLOG_VERSION_OVERRIDE` selects a candidate version.
+resolve to `0.0.0` unless `PSLOG_VERSION_OVERRIDE` selects an `X.Y.Z` candidate.
 Extracted source takes its version from its own `VERSION` and `RELEASE_MANIFEST`.
 Use `make clean-dist` to clear stale release files before a rehearsal that
 changes versions. Release preparation reuses the configured tool caches.

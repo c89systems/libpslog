@@ -2,8 +2,8 @@
 set -euo pipefail
 
 root=$(CDPATH= cd -- "${1:-.}" && pwd -P)
-candidate=${2-${PSLOG_VERSION_OVERRIDE:-}}
-version_pattern='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'
+candidate=${2:-${PSLOG_VERSION_OVERRIDE:-}}
+version_pattern='^[0-9]+\.[0-9]+\.[0-9]+$'
 die() { printf 'release version: %s\n' "$*" >&2; exit 1; }
 
 if [[ -e "$root/.git" ]]; then
@@ -11,7 +11,7 @@ if [[ -e "$root/.git" ]]; then
     owner=$(CDPATH= cd -- "$owner" && pwd -P)
     [[ "$owner" == "$root" ]] || die "source must own its Git checkout"
     if [[ -n "$candidate" ]]; then
-        [[ "$candidate" =~ $version_pattern ]] || die "invalid candidate $candidate"
+        [[ "$candidate" =~ $version_pattern ]] || die "invalid candidate $candidate; expected X.Y.Z"
         printf '%s\n' "$candidate"
         exit 0
     fi

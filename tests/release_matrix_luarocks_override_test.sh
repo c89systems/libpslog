@@ -8,9 +8,15 @@ mkdir -p "$work/scripts" "$work/cmake" "$work/bin"
 cp "$repo_root/scripts/"{run_linux_release_matrix,require-host-bash,require-release-compiler}.sh "$work/scripts/"
 cp "$repo_root/cmake/release-targets.txt" "$work/cmake/"
 printf '%s\n' '#!/bin/sh' 'shift; exec "$@"' >"$work/scripts/run_timed.sh"
-printf '%s\n' '#!/bin/sh' 'test "$*" = "ensure arm64-apple-darwin" && test "${DARWIN_READY:-0}" = 1' >"$work/scripts/cpkt-toolchains.sh"
 printf '%s\n' '#!/bin/sh' 'printf "privacy %s\n" "$*" >>"$MATRIX_TRACE"' >"$work/scripts/verify_release_privacy.sh"
-printf '%s\n' '#!/bin/sh' 'printf "configure %s\n" "$*" >>"$MATRIX_TRACE"' >"$work/scripts/configure_cmake.sh"
+cat >"$work/scripts/configure_cmake.sh" <<'SH'
+#!/bin/sh
+if [ "$*" = "--preset arm64-apple-darwin-release" ] && [ "${DARWIN_READY:-0}" != 1 ]; then
+    echo "failed to locate a usable osxcross macOS SDK" >&2
+    exit 1
+fi
+printf 'configure %s\n' "$*" >>"$MATRIX_TRACE"
+SH
 printf '%s\n' '#!/bin/sh' 'printf "cmake %s\n" "$*" >>"$MATRIX_TRACE"' >"$work/bin/cmake"
 printf '%s\n' '#!/bin/sh' 'test "$PSLOG_VERIFY_DIST_SDK" = 1 && printf "ctest %s\n" "$*" >>"$MATRIX_TRACE"' >"$work/bin/ctest"
 printf '%s\n' '#!/bin/sh' 'test "$LUA_ROCKS" = "$EXPECTED_LUA_ROCKS" && printf "make %s\n" "$*" >>"$MATRIX_TRACE"' >"$work/bin/make"
@@ -33,8 +39,11 @@ if "$work/scripts/run_linux_release_matrix.sh" >"$work/output" 2>&1 || [[ -e "$M
     printf 'missing Darwin prerequisites did not stop the matrix before producers\n' >&2
     exit 1
 fi
+grep -Fq 'failed to locate a usable osxcross macOS SDK' "$work/output"
 
 DARWIN_READY=1 "$work/scripts/run_linux_release_matrix.sh"
+[[ "$(head -n 1 "$MATRIX_TRACE")" == 'configure --preset arm64-apple-darwin-release' ]]
+[[ "$(grep -c '^configure --preset arm64-apple-darwin-release$' "$MATRIX_TRACE")" == 1 ]]
 [[ "$(grep -c '^ctest ' "$MATRIX_TRACE")" == 7 ]]
 [[ "$(grep -c -- '--target pslog_ctest_prerequisites package-archive' "$MATRIX_TRACE")" == 7 ]]
 grep -Fxq 'ctest --preset native-release' "$MATRIX_TRACE"

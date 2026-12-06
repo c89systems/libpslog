@@ -14,6 +14,11 @@ export CC="$cc" CXX="$cxx"
 [[ -x "$CC" ]] || { echo 'Run make build-host before building Go/cgo consumers' >&2; exit 1; }
 command=${1:?go subcommand required}
 shift
+case "$command" in
+    build|run|test) ;;
+    *) exec go "$command" "$@" ;;
+esac
+
 # cgo's cache sees flags but does not track static archives or headers outside
 # the Go package. Keep those inputs in its action key through a harmless define.
 native_inputs=$(cmake -E sha256sum \

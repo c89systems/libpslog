@@ -56,7 +56,9 @@ expect_failure() {
   assert_preserved
 }
 contract="$fixture/scripts/lifecycle_version_contract.sh"
+git -C "$fixture" tag v1.2.3-rc.1
 expect_failure 'exactly one lightweight' "$contract"
+git -C "$fixture" tag -d v1.2.3-rc.1 >/dev/null
 git -C "$fixture" tag v1.2.3
 expect_failure 'verified signature' "$contract"
 expect_failure 'verified signature' make -C "$fixture" --no-print-directory release

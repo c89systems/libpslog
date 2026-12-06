@@ -90,8 +90,8 @@ set(generated_version_header "${source_build}/generated/include/pslog_version.h"
 if(NOT EXISTS "${generated_version_header}")
     message(FATAL_ERROR "extracted source configure did not generate pslog_version.h")
 endif()
-file(READ "${generated_version_header}" generated_version_header_text)
-if(NOT generated_version_header_text MATCHES "#define PSLOG_VERSION_STRING \"${PSLOG_VERSION}\"")
+file(STRINGS "${generated_version_header}" generated_version_line REGEX "^#define PSLOG_VERSION_STRING ")
+if(NOT generated_version_line STREQUAL "#define PSLOG_VERSION_STRING \"${PSLOG_VERSION}\"")
     message(FATAL_ERROR
         "generated version header does not match source archive VERSION ${PSLOG_VERSION}")
 endif()
@@ -172,7 +172,8 @@ foreach(metadata_file IN ITEMS
 endforeach()
 
 file(READ "${source_pkg_config}" source_pkg_config_text)
-if(NOT source_pkg_config_text MATCHES "Version: ${PSLOG_VERSION}")
+string(FIND "${source_pkg_config_text}" "\nVersion: ${PSLOG_VERSION}\n" pkg_config_version_offset)
+if(pkg_config_version_offset LESS 0)
     message(FATAL_ERROR "pkg-config metadata version does not match source archive VERSION")
 endif()
 if(NOT source_pkg_config_text MATCHES "prefix=\\$\\{pcfiledir\\}/\\.\\./\\.\\.")
@@ -187,8 +188,8 @@ if(NOT source_cmake_config_text MATCHES "get_filename_component\\(_PSLOG_PREFIX"
     message(FATAL_ERROR "CMake metadata is not relocatable from its package directory")
 endif()
 
-file(READ "${source_cmake_version}" source_cmake_version_text)
-if(NOT source_cmake_version_text MATCHES "set\\(PACKAGE_VERSION \"${PSLOG_VERSION}\"\\)")
+file(STRINGS "${source_cmake_version}" source_cmake_version_line REGEX "^set\\(PACKAGE_VERSION ")
+if(NOT source_cmake_version_line STREQUAL "set(PACKAGE_VERSION \"${PSLOG_VERSION}\")")
     message(FATAL_ERROR "CMake package version does not match source archive VERSION")
 endif()
 

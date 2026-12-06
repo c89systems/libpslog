@@ -108,7 +108,7 @@ endif()
 list(SORT _pslog_osxcross_sdks)
 list(REVERSE _pslog_osxcross_sdks)
 list(GET _pslog_osxcross_sdks 0 PSLOG_OSXCROSS_SDK)
-if(NOT EXISTS "${PSLOG_OSXCROSS_SDK}/usr/include")
+if(NOT IS_DIRECTORY "${PSLOG_OSXCROSS_SDK}/usr/include")
     message(FATAL_ERROR
         "failed to locate a usable osxcross macOS SDK under "
         "${PSLOG_OSXCROSS_ROOT}/SDK")

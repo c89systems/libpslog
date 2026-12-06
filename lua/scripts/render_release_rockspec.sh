@@ -16,23 +16,11 @@ source_url="git+https://github.com/c89systems/libpslog.git"
 source_tag=""
 tag_line=""
 
-case "$version" in
-  ''|*[!0-9A-Za-z.+-]*)
-    printf 'invalid version: %s\n' "$version" >&2
-    exit 1
-    ;;
-esac
-
-version_core="${version%%[-+]*}"
-major="${version_core%%.*}"
-rest="${version_core#*.}"
-minor="${rest%%.*}"
-patch="${rest#*.}"
-
-if [ "$version_core" = "$rest" ] || [ "$rest" = "$patch" ]; then
-  printf 'version must be semantic: %s\n' "$version" >&2
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  printf 'invalid version %s; expected X.Y.Z\n' "$version" >&2
   exit 1
 fi
+IFS=. read -r major minor patch <<< "$version"
 
 if [ "$#" -ge 3 ]; then
   source_url="$3"
