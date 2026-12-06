@@ -8,6 +8,9 @@ endif()
 if(NOT DEFINED PSLOG_VERSION)
     message(FATAL_ERROR "PSLOG_VERSION is required")
 endif()
+if(NOT PSLOG_READELF OR NOT PSLOG_OTOOL)
+    message(FATAL_ERROR "release privacy verification requires readelf and otool from the producing builds")
+endif()
 
 set(dist_dir "${PSLOG_ROOT}/dist")
 set(work_dir "${PSLOG_BINARY_DIR}/release-privacy-gate")
@@ -81,40 +84,6 @@ endfunction()
 
 include("${CMAKE_CURRENT_LIST_DIR}/pslog_elf_privacy.cmake")
 
-function(pslog_find_darwin_otool out_var)
-    if(DEFINED PSLOG_OTOOL AND NOT PSLOG_OTOOL STREQUAL "")
-        set(${out_var} "${PSLOG_OTOOL}" PARENT_SCOPE)
-        return()
-    endif()
-
-    set(_pslog_otool_paths "")
-    if(DEFINED ENV{OSXCROSS_ROOT} AND NOT "$ENV{OSXCROSS_ROOT}" STREQUAL "")
-        list(APPEND _pslog_otool_paths "$ENV{OSXCROSS_ROOT}/bin")
-    endif()
-    if(DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
-        list(APPEND _pslog_otool_paths "$ENV{HOME}/.local/cross/osxcross/bin")
-    endif()
-    find_program(_pslog_otool NAMES
-        otool
-        arm64-apple-darwin25-otool
-        arm64-apple-darwin24-otool
-        arm64-apple-darwin23-otool
-        arm64-apple-darwin22-otool
-        PATHS ${_pslog_otool_paths}
-        NO_DEFAULT_PATH
-    )
-    if(NOT _pslog_otool)
-        find_program(_pslog_otool NAMES
-            otool
-            arm64-apple-darwin25-otool
-            arm64-apple-darwin24-otool
-            arm64-apple-darwin23-otool
-            arm64-apple-darwin22-otool
-        )
-    endif()
-    set(${out_var} "${_pslog_otool}" PARENT_SCOPE)
-endfunction()
-
 function(pslog_assert_darwin_relative_rpath rpath path)
     if(rpath MATCHES "^@loader_path(/|$)" OR rpath MATCHES "^@executable_path(/|$)")
         return()
@@ -176,13 +145,8 @@ function(pslog_assert_release_manifest_entries_exist manifest_path context)
 endfunction()
 
 function(pslog_assert_darwin_paths path)
-    pslog_find_darwin_otool(PSLOG_OTOOL_BIN)
-    if(NOT PSLOG_OTOOL_BIN)
-        message(FATAL_ERROR "failed to find otool for Darwin release artifact: ${path}")
-    endif()
-
     execute_process(
-        COMMAND "${PSLOG_OTOOL_BIN}" -l "${path}"
+        COMMAND "${PSLOG_OTOOL}" -l "${path}"
         RESULT_VARIABLE otool_l_result
         OUTPUT_VARIABLE otool_l_output
         ERROR_VARIABLE otool_l_error
@@ -198,7 +162,7 @@ function(pslog_assert_darwin_paths path)
     endforeach()
 
     execute_process(
-        COMMAND "${PSLOG_OTOOL_BIN}" -D "${path}"
+        COMMAND "${PSLOG_OTOOL}" -D "${path}"
         RESULT_VARIABLE otool_d_result
         OUTPUT_VARIABLE install_name
         ERROR_VARIABLE otool_d_error
@@ -222,7 +186,7 @@ function(pslog_assert_darwin_paths path)
     endif()
 
     execute_process(
-        COMMAND "${PSLOG_OTOOL_BIN}" -L "${path}"
+        COMMAND "${PSLOG_OTOOL}" -L "${path}"
         RESULT_VARIABLE otool_dependency_result
         OUTPUT_VARIABLE otool_dependency_output
         ERROR_VARIABLE otool_dependency_error
@@ -255,8 +219,6 @@ function(pslog_check_extracted_tree tree_root context)
         get_filename_component(entry_name "${entry}" NAME)
         if(entry_name STREQUAL "RELEASE_MANIFEST")
             pslog_assert_release_manifest_entries_exist("${entry}" "${context}")
-        elseif(entry_name MATCHES "\\.so(\\.|$)|\\.so$")
-            pslog_assert_linux_runpath("${entry}")
         elseif(entry_name MATCHES "\\.dylib$")
             pslog_assert_darwin_paths("${entry}")
         elseif(entry_name MATCHES "\\.(tar\\.gz|tgz|tar\\.xz|zip|rock)$")

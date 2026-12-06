@@ -4,7 +4,7 @@ set -euo pipefail
 
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 usage() {
-  printf 'usage: %s --build-dir DIR --target-id TARGET_ID [--darwin-build-dir DIR]\n' "$0" >&2
+  printf 'usage: %s --build-dir DIR --target-id TARGET_ID --darwin-build-dir DIR\n' "$0" >&2
   exit 2
 }
 
@@ -19,19 +19,15 @@ while [[ $# -gt 0 ]]; do
     *) usage ;;
   esac
 done
-[[ -n "$build_dir" && -n "$target_id" ]] || usage
+[[ -n "$build_dir" && -n "$target_id" && -n "$darwin_build_dir" ]] || usage
 build_dir=$(CDPATH= cd -- "$build_dir" && pwd -P)
-if [[ -n "$darwin_build_dir" ]]; then
-  darwin_build_dir=$(CDPATH= cd -- "$darwin_build_dir" && pwd -P)
-fi
+darwin_build_dir=$(CDPATH= cd -- "$darwin_build_dir" && pwd -P)
 
 resolved_tools=$("$repo_root/scripts/discover_target_tools.sh" --build-dir "$build_dir" --target-id "$target_id")
 eval "$resolved_tools"
 linux_readelf=$READELF
-if [[ -n "$darwin_build_dir" ]]; then
-  resolved_tools=$("$repo_root/scripts/discover_target_tools.sh" --build-dir "$darwin_build_dir" --target-id arm64-apple-darwin)
-  eval "$resolved_tools"
-fi
+resolved_tools=$("$repo_root/scripts/discover_target_tools.sh" --build-dir "$darwin_build_dir" --target-id arm64-apple-darwin)
+eval "$resolved_tools"
 
 version=$("$repo_root/lua/scripts/release_version.sh" "$repo_root")
 exec cmake \

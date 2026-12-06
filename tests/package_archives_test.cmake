@@ -41,7 +41,6 @@ else()
     if(NOT digest STREQUAL repeated_digest)
         message(FATAL_ERROR "unchanged SDK inputs produced different archive bytes")
     endif()
-    file(WRITE "${package_work}/CHECKSUMS" "${digest}  ${archive_name}\n")
 endif()
 
 
@@ -217,6 +216,15 @@ function(assert_archive_layout archive_path)
         message(FATAL_ERROR "CMake package version config has wrong version: ${archive_path}")
     endif()
 
+    assert_installed_consumers("${extracted_package_root}" "${archive_path}")
+    set(relocated_root "${extract_root}/relocated-sdk")
+    file(RENAME "${extracted_package_root}" "${relocated_root}")
+    assert_installed_consumers("${relocated_root}" "${archive_path}")
+endfunction()
+
+function(assert_installed_consumers extracted_package_root archive_path)
+    message(STATUS "Checking consumers in ${extracted_package_root}")
+    set(static_lib "${extracted_package_root}/lib/${PSLOG_STATIC_LIB_NAME}")
     set(cmake_consumer_root "${PSLOG_BINARY_DIR}/package-archive-cmake-consumer-test")
     set(cmake_consumer_build "${cmake_consumer_root}/build")
     file(REMOVE_RECURSE "${cmake_consumer_root}")
