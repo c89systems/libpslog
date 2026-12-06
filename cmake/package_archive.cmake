@@ -32,8 +32,10 @@ if(NOT tool_discovery_result EQUAL 0)
 endif()
 cmake_language(EVAL CODE "${tool_discovery_output}")
 file(REMOVE_RECURSE "${package_stage_root}")
+# CMake reindexes installed Darwin static libraries with ranlib.
 execute_process(
-    COMMAND "${CMAKE_COMMAND}" --install "${PSLOG_BINARY_DIR}" --prefix "${package_root}"
+    COMMAND "${CMAKE_COMMAND}" -E env ZERO_AR_DATE=1
+        "${CMAKE_COMMAND}" --install "${PSLOG_BINARY_DIR}" --prefix "${package_root}"
     RESULT_VARIABLE install_result)
 if(NOT install_result EQUAL 0)
     message(FATAL_ERROR "failed to stage the public SDK through CMake install")

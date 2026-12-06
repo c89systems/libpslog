@@ -39,16 +39,3 @@ jobs:
           ./scripts/require-host-bash.sh
           make build-host
           ctest --preset native-release --no-tests=error
-      - name: Inspect archive mismatch
-        if: failure()
-        shell: bash
-        run: |
-          work=build/host/sdk-archive-test
-          test -f "$work/first.tar.gz" || exit 0
-          command -v gzip gtar
-          for archive in "$work"/first.tar.gz "$work"/libpslog-*.tar.gz; do
-            od -An -tx1 -N10 "$archive"
-            gzip -dc "$archive" > "${archive%.gz}"
-            gtar --block-number -tvf "${archive%.gz}"
-          done
-          cmp -l "$work/first.tar" "$work"/libpslog-*.tar | head -n 32 || true
