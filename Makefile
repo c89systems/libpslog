@@ -3,6 +3,8 @@ SHELL := bash
 MAKEFLAGS += --no-builtin-rules
 .NOTPARALLEL:
 export CMAKE_BUILD_PARALLEL_LEVEL ?= 2
+# An empty Make selection resolves from the checkout instead of a CMake cache.
+export PSLOG_VERSION_OVERRIDE ?=
 
 DEBUG_PRESET := debug
 HOST_PRESET := host
@@ -15,7 +17,7 @@ CROSS_RELEASE_PRESETS := \
 	aarch64-linux-musl-release \
 	armhf-linux-gnu-release \
 	armhf-linux-musl-release
-LUA_RELEASE_VERSION := $(shell ./lua/scripts/release_version.sh || printf 'INVALID')
+LUA_RELEASE_VERSION := $(shell ./lua/scripts/release_version.sh . '$(subst ','"'"',$(PSLOG_VERSION_OVERRIDE))' || printf 'INVALID')
 LUA_DIST_DIR := dist
 LUA_RELEASE_ROCKSPEC := $(LUA_DIST_DIR)/lua-pslog-$(LUA_RELEASE_VERSION)-1.rockspec
 LUA_RELEASE_PACK_DIR := build/lua-release-pack

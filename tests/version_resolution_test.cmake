@@ -136,6 +136,27 @@ if(NOT candidate_probe_contents STREQUAL "2.3.4")
     message(FATAL_ERROR "expected the candidate override to resolve to 2.3.4, got '${candidate_probe_contents}'")
 endif()
 
+foreach(override IN ITEMS "" "3.4.5")
+    set(expected "${override}")
+    if(override STREQUAL "")
+        set(expected "1.2.3")
+    endif()
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" -E env "PSLOG_VERSION_OVERRIDE=${override}"
+            "${CMAKE_COMMAND}"
+            "-DPSLOG_ROOT=${PSLOG_ROOT}"
+            "-DPSLOG_VERSION_SOURCE_DIR=${repo_dir}"
+            -DPSLOG_VERSION_OVERRIDE=2.3.4
+            "-DPSLOG_VERSION_PROBE_OUTPUT=${candidate_output}"
+            -P "${PSLOG_ROOT}/tests/version_resolution_probe.cmake"
+        COMMAND_ERROR_IS_FATAL ANY
+    )
+    file(STRINGS "${candidate_output}" candidate_probe_contents)
+    if(NOT candidate_probe_contents STREQUAL expected)
+        message(FATAL_ERROR "expected the environment selection to resolve to ${expected}, got '${candidate_probe_contents}'")
+    endif()
+endforeach()
+
 foreach(invalid_override IN ITEMS "1.2.3;invalid" "1.2.3+build.1" "1.2.3-rc.1" "0.01.2")
     execute_process(
         COMMAND "${CMAKE_COMMAND}"

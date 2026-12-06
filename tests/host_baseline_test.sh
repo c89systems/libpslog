@@ -89,4 +89,27 @@ expect_failure 'missing baseline' "$repo_root/bench/check_perf_baseline.sh" "$sc
     expect_failure 'requires CC' env CC=/nonexistent bash "$repo_root/bench/run_perf_gate.sh" --freeze-baseline
     [[ ! -e "$repo_root/performance-logs/baselines/$PERF_FINGERPRINT_HASH" ]] || fail 'failed capture published a baseline'
 )
+
+# Test capture preconditions in owned scratch so the real baselines stay untouched.
+capture="$scratch/capture"
+mkdir -p "$capture/bench" "$capture/build/host" "$capture/bin"
+cp "$repo_root/bench/"{run_perf_gate,host_baseline}.sh "$capture/bench/"
+printf '%s\n' '#!/bin/sh' 'exit 1' > "$capture/bin/go"
+printf '%s\n' '#!/bin/sh' \
+    'test "$*" = "--preset host --no-tests=error" || exit 2' \
+    'echo "fixture host tests failed" >&2' 'exit 1' > "$capture/bin/ctest"
+printf '%s\n' '#!/bin/sh' \
+    'echo "fixture began measuring before validation" >&2' 'exit 1' > "$capture/build/host/pslog_bench"
+chmod +x "$capture/bin/"* "$capture/build/host/pslog_bench"
+capture_gate=(env "PATH=$capture/bin:$PATH" "CC=$capture/bin/go" "CXX=$capture/bin/go"
+    bash "$capture/bench/run_perf_gate.sh" --freeze-baseline)
+for option in PSLOG_BENCHMARK_WITH_LIBLOGGER PSLOG_BENCHMARK_WITH_QUILL; do
+    printf 'PSLOG_BENCHMARK_WITH_LIBLOGGER:BOOL=OFF\nPSLOG_BENCHMARK_WITH_QUILL:BOOL=OFF\n%s:BOOL=ON\n' "$option" \
+        > "$capture/build/host/CMakeCache.txt"
+    expect_failure "requires $option disabled" "${capture_gate[@]}"
+done
+printf 'PSLOG_BENCHMARK_WITH_LIBLOGGER:BOOL=OFF\nPSLOG_BENCHMARK_WITH_QUILL:BOOL=OFF\n' \
+    > "$capture/build/host/CMakeCache.txt"
+expect_failure 'fixture host tests failed' "${capture_gate[@]}"
+[[ ! -e "$capture/performance-logs" ]] || fail 'failed capture published a baseline'
 printf 'Host baseline tests passed.\n'

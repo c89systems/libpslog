@@ -61,6 +61,19 @@ if [[ -z "${CXX:-}" || ! -x "${CXX}" ]]; then
 fi
 export CC CXX
 
+host_cache="$repo_root/build/host/CMakeCache.txt"
+for option in PSLOG_BENCHMARK_WITH_LIBLOGGER PSLOG_BENCHMARK_WITH_QUILL; do
+    value=$(sed -n "s/^${option}:[^=]*=//p" "$host_cache" | tail -n 1)
+    case "${value^^}" in
+        OFF|0|FALSE|NO|N|IGNORE|NOTFOUND|*-NOTFOUND) ;;
+        *)
+            printf 'performance gate requires %s disabled in the host build\n' "$option" >&2
+            printf '%s\n' 'Reconfigure host with both optional comparisons set to OFF, then retry.' >&2
+            exit 1
+            ;;
+    esac
+done
+
 PSLOG_PERF_C_ITERS="${PSLOG_PERF_C_ITERS:-200000}"
 PSLOG_PERF_C_SAMPLES="${PSLOG_PERF_C_SAMPLES:-5}"
 PSLOG_PERF_C_TOLERANCE="${PSLOG_PERF_C_TOLERANCE:-0.50}"
@@ -84,6 +97,10 @@ if [[ "$freeze" == 1 ]]; then
 fi
 
 cd "$repo_root"
+
+if [[ "$freeze" == 1 ]]; then
+    ctest --preset host --no-tests=error
+fi
 
 printf '\n== pure C regression gate ==\n'
 pure_c_samples=()

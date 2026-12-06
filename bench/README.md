@@ -15,6 +15,8 @@ This explicitly captures both C and Lua baselines for the current detailed host
 fingerprint after the host tests and benchmark smoke tests pass. It uses the
 same workloads and settings as the gate. Existing baselines change only through
 this explicit action; a normal gate never creates or updates them.
+Both commands require the host build's optional liblogger and Quill comparisons
+to be disabled.
 
 For a hard fail-fast performance regression gate:
 

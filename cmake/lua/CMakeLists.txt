@@ -3,15 +3,14 @@ set(CMAKE_TOOLCHAIN_FILE "${CMAKE_CURRENT_LIST_DIR}/../toolchains/host.cmake" CA
 project(pslog_local_lua C)
 include(../pslog_dependencies.cmake)
 include(../pslog_local_runtime.cmake)
+set(lua_sha256 1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce)
 pslog_acquire_verified_archive(COMPONENT lua
     URL https://www.lua.org/ftp/lua-5.5.1.tar.gz
-    SHA256 1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce
+    SHA256 "${lua_sha256}"
     OUTPUT archive)
-set(source "${CMAKE_CURRENT_BINARY_DIR}/source")
-if(NOT EXISTS "${source}/lua-5.5.1/src/lua.h")
-    file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${source}")
-endif()
-set(source "${source}/lua-5.5.1/src")
+pslog_stage_dependency_archive(COMPONENT lua ARCHIVE "${archive}" SHA256 "${lua_sha256}"
+    REQUIRED_FILE src/lua.c OUTPUT source)
+set(source "${source}/src")
 file(GLOB sources "${source}/*.c")
 list(REMOVE_ITEM sources "${source}/lua.c" "${source}/luac.c" "${source}/onelua.c")
 add_library(lua STATIC ${sources})

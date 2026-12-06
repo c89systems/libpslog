@@ -236,7 +236,11 @@ if(NOT \"${PSLOG_SDK_COMPATIBILITY_FLOOR}\" STREQUAL \"0.0.0\")
         message(FATAL_ERROR \"accepted a request below the SDK compatibility floor\")
     endif()
 endif()
-find_package(pslog ${PSLOG_SDK_COMPATIBILITY_FLOOR} CONFIG REQUIRED)
+find_package(pslog ${PSLOG_SDK_COMPATIBILITY_FLOOR} CONFIG REQUIRED
+    PATHS \"${extracted_package_root}\" NO_DEFAULT_PATH)
+if(NOT pslog_CONFIG STREQUAL \"${extracted_package_root}/lib/cmake/pslog/pslogConfig.cmake\")
+    message(FATAL_ERROR \"CMake consumer resolved pslog outside the extracted SDK: \${pslog_CONFIG}\")
+endif()
 add_executable(pslog_package_consumer main.c \"${PSLOG_TEST_STACK_SOURCE}\")
 target_link_libraries(pslog_package_consumer PRIVATE pslog::pslog)
 target_compile_options(pslog_package_consumer PRIVATE -std=c89 -Wall -Wextra -Wpedantic -Werror)
@@ -268,7 +272,6 @@ int main(void) {
 ")
 
     set(cmake_consumer_configure_args
-        -DCMAKE_PREFIX_PATH=${extracted_package_root}
         -DCMAKE_C_COMPILER=${PSLOG_C_COMPILER}
         -DPSLOG_ALLOW_HOST_COMPILER=${PSLOG_ALLOW_HOST_COMPILER}
         "-DPSLOG_PRODUCER_EXE_LINKER_FLAGS:STRING=${PSLOG_EXE_LINKER_FLAGS}"
