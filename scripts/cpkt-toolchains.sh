@@ -143,6 +143,7 @@ osxcross_candidate() {
     [[ -x "$root/bin/$prefix-clang" ]] && [[ -x "$root/bin/$prefix-clang++" ]] &&
       [[ -x "$root/bin/$prefix-ld" ]] && [[ -x "$root/bin/$prefix-ar" ]] &&
       [[ -x "$root/bin/$prefix-ranlib" ]] && [[ -x "$root/bin/$prefix-strip" ]] &&
+      [[ -f "$root/bin/$prefix-install_name_tool" && -x "$root/bin/$prefix-install_name_tool" ]] &&
       [[ -x "$root/bin/$prefix-nm" ]] && [[ -x "$root/bin/$prefix-otool" ]] || continue
     printf 'osxcross|%s|%s\n' "$root" "$prefix"
     return 0

@@ -51,14 +51,16 @@ endforeach()
 file(WRITE "${fake_bin}/${fake_host}-cmake-clang" "#!/bin/sh\nexit 0\n")
 file(CHMOD "${fake_bin}/${fake_host}-cmake-clang"
     PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
-# Newer, otherwise complete installation: the target linker is missing.
+# Newer, otherwise complete installation: install_name_tool is not executable.
 # It must not displace the usable 25.4 collection.
 set(newer_host "arm64-apple-darwin25.5")
-foreach(tool clang clang++ ar ranlib install_name_tool strip nm otool)
+foreach(tool clang clang++ ar ranlib ld strip nm otool)
     file(WRITE "${fake_bin}/${newer_host}-${tool}" "#!/bin/sh\nexit 0\n")
     file(CHMOD "${fake_bin}/${newer_host}-${tool}"
         PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 endforeach()
+file(WRITE "${fake_bin}/${newer_host}-install_name_tool" "#!/bin/sh\nexit 0\n")
+file(CHMOD "${fake_bin}/${newer_host}-install_name_tool" PERMISSIONS OWNER_READ OWNER_WRITE)
 
 set(ENV{OSXCROSS_ROOT} "${fake_osxcross_root}")
 set(ENV{CPKT_OSXCROSS_HOST} "")
@@ -188,10 +190,9 @@ endfunction()
 
 # The newest complete resolver prefix wins. Required target tools are probed
 # using the shared helper; project-specific Apple SDK inputs are checked by CMake.
-file(WRITE "${fake_bin}/${newer_host}-ld" "#!/bin/sh\nexit 0\n")
-file(CHMOD "${fake_bin}/${newer_host}-ld" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+file(CHMOD "${fake_bin}/${newer_host}-install_name_tool" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
 assert_darwin_discovery("${newer_host}")
-foreach(tool clang clang++ ar ranlib ld strip nm otool)
+foreach(tool clang clang++ ar ranlib ld install_name_tool strip nm otool)
     file(RENAME "${fake_bin}/${newer_host}-${tool}" "${fake_bin}/${newer_host}-${tool}.saved")
     assert_darwin_discovery("${fake_host}")
     set(ENV{CPKT_OSXCROSS_HOST} "${newer_host}")
