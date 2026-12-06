@@ -2,6 +2,8 @@ name: Native macOS
 
 on:
   workflow_dispatch:
+  push:
+    branches: [chore/align-cmake-lifecycle]
 
 permissions:
   contents: read
