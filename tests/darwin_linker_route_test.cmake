@@ -8,12 +8,14 @@ endif()
 set(test_root "${PSLOG_BINARY_DIR}/darwin-linker-route-test")
 set(fake_osxcross_root "${test_root}/osxcross with spaces")
 set(fake_bin "${fake_osxcross_root}/bin")
+set(fake_sdk "${fake_osxcross_root}/SDK/MacOSX15.sdk")
 set(fake_host "arm64-apple-darwin25.4")
 set(fake_ld "${fake_bin}/${fake_host}-ld")
 
 file(REMOVE_RECURSE "${test_root}")
 file(MAKE_DIRECTORY "${fake_bin}")
-file(MAKE_DIRECTORY "${fake_osxcross_root}/SDK/MacOSX15.sdk/usr/include")
+file(WRITE "${fake_sdk}/usr/include/stdio.h" "fixture header\n")
+file(WRITE "${fake_sdk}/usr/lib/libSystem.tbd" "fixture stub\n")
 
 foreach(tool clang clang++ ar ranlib ld install_name_tool strip nm otool)
     set(tool_path "${fake_bin}/${fake_host}-${tool}")
@@ -110,6 +112,9 @@ if(NOT CPKT_OTOOL STREQUAL "${fake_bin}/${fake_host}-otool")
         "expected: ${fake_bin}/${fake_host}-otool\n"
         "actual: ${CPKT_OTOOL}")
 endif()
+if(NOT CMAKE_OSX_SYSROOT STREQUAL fake_sdk)
+    message(FATAL_ERROR "Darwin CMake toolchain did not use the selected sysroot: ${CMAKE_OSX_SYSROOT}")
+endif()
 
 foreach(linker_flags
         CMAKE_EXE_LINKER_FLAGS
@@ -181,15 +186,16 @@ function(assert_darwin_discovery expected_prefix)
         endif()
     else()
         string(REGEX MATCH "(^|\n)prefix=([^\n]+)" match "${output}")
+        string(FIND "${output}" "\nsysroot=${fake_sdk}\n" sdk_offset)
         if(NOT CMAKE_MATCH_2 STREQUAL expected_prefix OR
+           sdk_offset LESS 0 OR
            NOT output MATCHES "(^|\n)status=ready(\n|$)")
             message(FATAL_ERROR "discovery did not select ${expected_prefix}: ${output}")
         endif()
     endif()
 endfunction()
 
-# The newest complete resolver prefix wins. Required target tools are probed
-# using the shared helper; project-specific Apple SDK inputs are checked by CMake.
+# The newest complete resolver prefix wins.
 file(CHMOD "${fake_bin}/${newer_host}-install_name_tool" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
 assert_darwin_discovery("${newer_host}")
 foreach(tool clang clang++ ar ranlib ld install_name_tool strip nm otool)
@@ -201,10 +207,22 @@ foreach(tool clang clang++ ar ranlib ld install_name_tool strip nm otool)
     file(RENAME "${fake_bin}/${newer_host}-${tool}.saved" "${fake_bin}/${newer_host}-${tool}")
 endforeach()
 set(ENV{CPKT_OSXCROSS_HOST} "${fake_host}")
-file(MAKE_DIRECTORY "${fake_osxcross_root}/SDK/MacOSX16.sdk/usr")
-file(WRITE "${fake_osxcross_root}/SDK/MacOSX16.sdk/usr/include" "fixture without headers\n")
+file(RENAME "${fake_osxcross_root}/SDK" "${fake_osxcross_root}/SDK.saved")
+assert_darwin_discovery("")
+execute_process(
+    COMMAND "${PSLOG_ROOT}/scripts/cpkt-toolchains.sh" ensure arm64-apple-darwin
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(result EQUAL 0 OR NOT error MATCHES "complete local osxcross")
+    message(FATAL_ERROR "Darwin preparation accepted a missing SDK: ${output}${error}")
+endif()
+file(RENAME "${fake_osxcross_root}/SDK.saved" "${fake_osxcross_root}/SDK")
+set(fake_sdk "${fake_osxcross_root}/SDK/MacOSX16.sdk")
+file(WRITE "${fake_sdk}/usr/include/stdio.h" "fixture header\n")
+assert_darwin_discovery("")
 execute_process(COMMAND "${CMAKE_COMMAND}" -P "${PSLOG_ROOT}/cmake/toolchains/arm64-apple-darwin.cmake"
     RESULT_VARIABLE result ERROR_VARIABLE error)
-if(result EQUAL 0 OR NOT error MATCHES "usable osxcross macOS SDK")
+if(result EQUAL 0 OR NOT error MATCHES "complete arm64 Apple Darwin")
     message(FATAL_ERROR "Darwin CMake toolchain accepted an incomplete selected SDK: ${error}")
 endif()
+file(WRITE "${fake_sdk}/usr/lib/libSystem.tbd" "fixture stub\n")
+assert_darwin_discovery("${fake_host}")

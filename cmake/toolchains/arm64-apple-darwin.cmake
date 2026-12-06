@@ -3,15 +3,6 @@ set(CMAKE_SYSTEM_PROCESSOR arm64)
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 include("${CMAKE_CURRENT_LIST_DIR}/pslog_lifecycle.cmake")
 
-if(DEFINED ENV{OSXCROSS_ROOT} AND NOT "$ENV{OSXCROSS_ROOT}" STREQUAL "")
-    set(PSLOG_OSXCROSS_ROOT "$ENV{OSXCROSS_ROOT}")
-elseif(DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
-    set(PSLOG_OSXCROSS_ROOT "$ENV{HOME}/.local/cross/osxcross")
-else()
-    message(FATAL_ERROR "OSXCROSS_ROOT is not set and HOME is unavailable")
-endif()
-
-set(PSLOG_OSXCROSS_BIN_DIR "${PSLOG_OSXCROSS_ROOT}/bin")
 execute_process(
     COMMAND "${CPKT_LIFECYCLE_SCRIPTS_DIR}/cpkt-toolchains.sh"
         discover arm64-apple-darwin
@@ -21,10 +12,12 @@ execute_process(
 if(NOT _pslog_osxcross_result EQUAL 0 OR
    NOT _pslog_osxcross_discovery MATCHES "(^|\n)status=ready(\n|$)")
     message(FATAL_ERROR
-        "failed to resolve a complete arm64 Apple Darwin 25.x osxcross "
-        "toolchain under ${PSLOG_OSXCROSS_ROOT}. Set CPKT_OSXCROSS_HOST "
-        "to pin an installed prefix. ${_pslog_osxcross_error}")
+        "failed to resolve a complete arm64 Apple Darwin 25.x osxcross toolchain\n"
+        "${_pslog_osxcross_discovery}${_pslog_osxcross_error}")
 endif()
+string(REGEX MATCH "(^|\n)root=([^\n]+)" _pslog_osxcross_root
+    "${_pslog_osxcross_discovery}")
+set(PSLOG_OSXCROSS_BIN_DIR "${CMAKE_MATCH_2}/bin")
 string(REGEX MATCH "(^|\n)prefix=([^\n]+)" _pslog_osxcross_prefix
     "${_pslog_osxcross_discovery}")
 set(PSLOG_OSXCROSS_HOST "${CMAKE_MATCH_2}")
@@ -98,20 +91,12 @@ foreach(_pslog_linker_flags
         CACHE STRING "" FORCE)
 endforeach()
 
-file(GLOB _pslog_osxcross_sdks LIST_DIRECTORIES true
-     "${PSLOG_OSXCROSS_ROOT}/SDK/MacOSX*.sdk")
-if(NOT _pslog_osxcross_sdks)
-    message(FATAL_ERROR
-        "failed to locate a usable osxcross macOS SDK under "
-        "${PSLOG_OSXCROSS_ROOT}/SDK")
-endif()
-list(SORT _pslog_osxcross_sdks)
-list(REVERSE _pslog_osxcross_sdks)
-list(GET _pslog_osxcross_sdks 0 PSLOG_OSXCROSS_SDK)
-if(NOT IS_DIRECTORY "${PSLOG_OSXCROSS_SDK}/usr/include")
-    message(FATAL_ERROR
-        "failed to locate a usable osxcross macOS SDK under "
-        "${PSLOG_OSXCROSS_ROOT}/SDK")
+string(REGEX MATCH "(^|\n)sysroot=([^\n]+)" _pslog_osxcross_sysroot
+    "${_pslog_osxcross_discovery}")
+set(PSLOG_OSXCROSS_SDK "${CMAKE_MATCH_2}")
+if(NOT IS_DIRECTORY "${PSLOG_OSXCROSS_SDK}/usr/include" OR
+   NOT EXISTS "${PSLOG_OSXCROSS_SDK}/usr/lib/libSystem.tbd")
+    message(FATAL_ERROR "osxcross did not report a usable macOS SDK: ${PSLOG_OSXCROSS_SDK}")
 endif()
 
 set(CMAKE_OSX_SYSROOT "${PSLOG_OSXCROSS_SDK}" CACHE PATH "" FORCE)
