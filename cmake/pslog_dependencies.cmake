@@ -117,14 +117,6 @@ function(pslog_stage_dependency_archive)
     string(TOLOWER "${ARG_SHA256}" digest)
     set(stage_root "${CMAKE_BINARY_DIR}/dependency-sources/${ARG_COMPONENT}-${digest}")
     set(stamp "${stage_root}/.pslog-archive-sha256")
-    # The staged source directory is disposable per-build-tree state.  Keep the
-    # lock through validation and extraction so a concurrent configure of the
-    # same build tree cannot remove a tree another configure has just started
-    # to consume.
-    set(stage_lock_dir "${CMAKE_BINARY_DIR}/dependency-locks")
-    set(stage_lock_path "${stage_lock_dir}/${ARG_COMPONENT}-${digest}.lock")
-    file(MAKE_DIRECTORY "${stage_lock_dir}")
-    file(LOCK "${stage_lock_path}" GUARD FUNCTION TIMEOUT 120)
     if(NOT EXISTS "${ARG_ARCHIVE}")
         message(FATAL_ERROR "${ARG_COMPONENT}: dependency archive is missing before staging: ${ARG_ARCHIVE}")
     endif()

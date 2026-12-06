@@ -154,12 +154,6 @@ cat "$pure_c_out"
   jsoncolor_prod_levelf_kvfmt \
   jsoncolor_prod_with_levelf_kvfmt
 
-printf '\n== gobencher C/Lua smoke tests ==\n'
-(
-    cd "$repo_root/gobencher"
-    "$repo_root/scripts/local-go.sh" test -count=1 ./benchmark -run '^Test(C(LoggerWithPrepared|LoggerPublicWrites|CPublicPreparedParityFixed|CProductionPreparedOutputParity)|CKVFmt(Fixed|Production)OutputParity|LuaPreparedBenchmarkBridgeMatchesRawRun|LuaPreparedTableBenchmarkBridgeMatchesRawRun)$'
-)
-
 printf '\n== Lua regression gate ==\n'
 run_go_bench 'Benchmark(ProductionCompare|FixedCompare|LuaTableForm)' "$lua_out"
 "$repo_root/bench/check_perf_baseline.sh" "$lua_baseline" "$lua_out" \

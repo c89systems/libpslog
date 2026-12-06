@@ -236,13 +236,13 @@ test-host: build-host
 gobencher-tests: build-host lua-rock $(GO_PRODUCTION_DATASET) $(GO_CKVFMT_WRAPPERS)
 	cd gobencher && "$(CURDIR)/scripts/local-go.sh" test -count=1 ./...
 
-bench-freeze-baseline: build-host lua-rock $(GO_PRODUCTION_DATASET) $(GO_CKVFMT_WRAPPERS)
+bench-freeze-baseline: gobencher-tests
 	CC="$(HOST_C_COMPILER)" CXX="$(HOST_CXX_COMPILER)" ./bench/run_rebaseline.sh
 
-perf-gate: build-host lua-rock $(GO_PRODUCTION_DATASET) $(GO_CKVFMT_WRAPPERS)
+perf-gate: gobencher-tests
 	CC="$(HOST_C_COMPILER)" CXX="$(HOST_CXX_COMPILER)" ./bench/run_perf_gate.sh
 
-test-all: test valgrind fuzz-smoke cross-test gobencher-tests perf-gate
+test-all: test valgrind fuzz-smoke cross-test perf-gate
 
 valgrind: configure-debug
 	@grep -Fxq 'PSLOG_BOOTLIN_TOOLCHAIN:BOOL=TRUE' build/$(DEBUG_PRESET)/CMakeCache.txt || { printf '%s\n' 'Valgrind requires the native x86-64 Bootlin Debug build.' >&2; exit 1; }
@@ -337,7 +337,7 @@ finalize-slice: format clangd build-host
 require-release-compiler:
 	bash scripts/require-release-compiler.sh
 
-release-pipeline: require-release-compiler format-check test valgrind fuzz-smoke gobencher-tests lua-test perf-gate release-matrix
+release-pipeline: require-release-compiler format-check test valgrind fuzz-smoke lua-test perf-gate release-matrix
 
 prerelease: release-pipeline
 

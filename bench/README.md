@@ -12,7 +12,7 @@ make bench-freeze-baseline
 ```
 
 This explicitly captures both C and Lua baselines for the current detailed host
-fingerprint after the host tests and benchmark smoke tests pass. It uses the
+fingerprint after host CTest and the gobencher tests pass. It uses the
 same workloads and settings as the gate. Existing baselines change only through
 this explicit action; a normal gate never creates or updates them.
 Both commands require the host build's optional liblogger and Quill comparisons
@@ -36,9 +36,9 @@ incomplete, or ambiguous matches fail with an actionable error. It prints the
 selected baseline hash and match type before building or measuring. See the
 [identity format](../performance-logs/README.md) for registering aliases.
 
-After building and testing the host target and local Lua rock, it checks C
-`pslog_bench` rows and embedded Lua JSON/table-form rows against that host's
-pair. The C gate records the fastest row from five pinned samples by default;
+After running the gobencher tests against the host build and local Lua rock,
+it checks C `pslog_bench` rows and embedded Lua JSON/table-form rows against
+that host's pair. The C gate records the fastest row from five pinned samples by default;
 set `PSLOG_PERF_C_SAMPLES` to change that count.
 
 By default, pure C and Lua rows may be up to `50%` slower than the checked-in
