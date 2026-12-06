@@ -199,11 +199,15 @@ function(assert_archive_layout archive_path)
         if(NOT PSLOG_SHARED_SONAME STREQUAL "libpslog.${PSLOG_ABI_VERSION}.dylib")
             message(FATAL_ERROR "SDK archive has unexpected Darwin ABI filename: ${PSLOG_SHARED_SONAME}")
         endif()
-        execute_process(COMMAND "${PSLOG_OTOOL}" -hv "${shared_lib}" "${static_lib}"
+        execute_process(COMMAND "${PSLOG_TARGET_TOOL_DISCOVERY}"
+            --build-dir "${PSLOG_BINARY_DIR}" --target-id "${PSLOG_TARGET_ID}" --format cmake
+            OUTPUT_VARIABLE tool_discovery_output COMMAND_ERROR_IS_FATAL ANY)
+        cmake_language(EVAL CODE "${tool_discovery_output}")
+        execute_process(COMMAND "${PSLOG_DISCOVERED_OTOOL}" -hv "${shared_lib}" "${static_lib}"
             OUTPUT_VARIABLE headers COMMAND_ERROR_IS_FATAL ANY)
         string(REGEX MATCHALL "MH_MAGIC[^\n]*" machines "${headers}")
         set(expected_machine "ARM64")
-        execute_process(COMMAND "${PSLOG_OTOOL}" -D "${shared_lib}"
+        execute_process(COMMAND "${PSLOG_DISCOVERED_OTOOL}" -D "${shared_lib}"
             OUTPUT_VARIABLE identity COMMAND_ERROR_IS_FATAL ANY)
         string(FIND "${identity}" "\n@rpath/${PSLOG_SHARED_SONAME}\n" soname_offset)
     elseif(PSLOG_TARGET_ID MATCHES "linux")

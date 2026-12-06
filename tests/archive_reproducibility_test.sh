@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset PSLOG_VERSION_OVERRIDE MAKEFLAGS MAKEOVERRIDES
 repo_root=${1:?repository root required}
 scope=${2:-binary-source}
 case "$scope" in binary-source|lua) ;; *) echo "unknown archive scope: $scope" >&2; exit 2 ;; esac
@@ -54,6 +55,11 @@ package_c_archive() {
     -P "$repo_root/cmake/package_$1.cmake"
 }
 
+package_lua() {
+  make -C "$fixture" --no-print-directory \
+    -o build/lua-sdk/.installed.stamp release-lua-artifacts
+}
+
 package() (
   umask "$1"
   export TZ=$2
@@ -62,8 +68,7 @@ package() (
     package_c_archive archive
     package_c_archive source_archive
   else
-    make -C "$fixture" --no-print-directory \
-      -o build/lua-sdk/.installed.stamp release-lua-artifacts
+    package_lua
   fi
 )
 package 022 UTC > "$work/output" 2>&1 || { cat "$work/output" >&2; exit 1; }
@@ -89,7 +94,17 @@ fi
 tar -xzf "$source_archive" -C "$work/extracted"
 [[ -x "$work/extracted/$source_name/lua/scripts/release_version.sh" ]]
 [[ ! -x "$work/extracted/$source_name/include/pslog.h" ]]
-if [[ "$scope" == binary-source ]]; then
+if [[ "$scope" == lua ]]; then
+  # Packaging before the commit leaves the edited file older than the stage.
+  entry=lua/pslog/init.lua
+  printf '\n-- newly committed Lua source\n' >> "$fixture/$entry"
+  package_lua > "$work/output" 2>&1 || { cat "$work/output" >&2; exit 1; }
+  tar -xOzf "$source_archive" "$source_name/$entry" | cmp "$work/extracted/$source_name/$entry" -
+  git -C "$fixture" add "$entry"
+  git -C "$fixture" commit --quiet -m 'test(package): change only Lua source'
+  package_lua > "$work/output" 2>&1 || { cat "$work/output" >&2; exit 1; }
+  tar -xOzf "$source_archive" "$source_name/$entry" | cmp "$fixture/$entry" -
+else
   mkdir "$work/tool-failure" "$work/borrowed"
   printf '#!/bin/sh\nprintf incomplete\nexit 42\n' > "$work/tool-failure/gzip"
   chmod +x "$work/tool-failure/gzip"

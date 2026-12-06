@@ -520,7 +520,6 @@ if(PSLOG_BUILD_TESTS)
         -DPSLOG_BOOTLIN_INTERPRETER=${PSLOG_BOOTLIN_ELF_INTERPRETER}
         -DPSLOG_BOOTLIN_ROOT=${PSLOG_BOOTLIN_ROOT}
         -DPSLOG_READELF=${CMAKE_READELF}
-        -DPSLOG_OTOOL=${CPKT_OTOOL}
         -DPSLOG_NM=${CMAKE_NM}
         -DPSLOG_TARGET_TOOL_DISCOVERY=${CMAKE_CURRENT_SOURCE_DIR}/scripts/discover_target_tools.sh
         -DPSLOG_TEST_STACK_SOURCE=${PSLOG_TEST_STACK_SOURCE}
@@ -604,7 +603,8 @@ if(PSLOG_BUILD_TESTS)
     )
     if(PSLOG_BUILD_LUA)
         add_test(NAME lua_installed_facade_test
-            COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/lua/scripts/test_installed_facade.sh")
+            COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/lua/scripts/test_installed_facade.sh"
+                "${CMAKE_CURRENT_BINARY_DIR}" "${PSLOG_RESOLVED_VERSION}")
         set_tests_properties(lua_installed_facade_test PROPERTIES
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
             LABELS "local;lua" TIMEOUT 30)

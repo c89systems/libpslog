@@ -7,6 +7,8 @@ if(NOT PSLOG_GIT_BIN)
     message(FATAL_ERROR "git is required for version resolution tests")
 endif()
 
+unset(ENV{PSLOG_VERSION_OVERRIDE})
+
 set(test_root "${PSLOG_BINARY_DIR}/version-resolution-test")
 set(repo_dir "${test_root}/repo")
 set(tagged_output "${test_root}/tagged.txt")

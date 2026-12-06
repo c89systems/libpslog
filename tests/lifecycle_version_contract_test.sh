@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset PSLOG_VERSION_OVERRIDE MAKEFLAGS MAKEOVERRIDES
 repo_root=${1:?repository root required}
 work=$(mktemp -d "$repo_root/build/lifecycle-version-contract-test.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
