@@ -396,14 +396,11 @@ CMake invocation cached a different override.
 Extracted source takes its version from its own `VERSION` and `RELEASE_MANIFEST`.
 Use `make clean-dist` to clear stale release files before a rehearsal that
 changes versions. Release preparation reuses the configured tool caches.
-The release-preflight regression fixture uses `ssh-keygen` for a disposable
-signing key and trust file under `build/`; it does not use account signing keys.
 The release pipeline checks formatting without modifying signed source. Cross
 tests belong to the release matrix, and coverage-report owns its CTest run;
 neither is repeated by its enclosing recipe.
 Cross/release test presets select target runtime, package, symbol and example
-proof. Host-only contract fixtures run in native presets rather than once per
-foreign target.
+proof.
 `make prerelease-hardening` adds the explicit long AFL++ fuzz tier to that
 proof graph. `make release` writes a tab-separated phase timing report to
 `build/release-timings.tsv`; it records the clean and local pipeline and the

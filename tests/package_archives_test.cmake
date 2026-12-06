@@ -34,8 +34,7 @@ else()
     endif()
     execute_process(COMMAND ${package_command} COMMAND_ERROR_IS_FATAL ANY)
     file(SHA256 "${archive}" digest)
-    # Check the real strip tool and changing staging mtimes, independently of
-    # the deterministic tar fixture. This test never replaces shipping bytes.
+    # Reinstall after staging timestamps can change, then compare the SDK bytes.
     execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
     execute_process(COMMAND ${package_command} COMMAND_ERROR_IS_FATAL ANY)
     file(SHA256 "${archive}" repeated_digest)

@@ -28,8 +28,7 @@ function(pslog_acquire_verified_archive)
     if(NOT sha256_length EQUAL 64 OR NOT ARG_SHA256 MATCHES "^[0-9a-fA-F]+$")
         message(FATAL_ERROR "${ARG_COMPONENT}: SHA256 must be a 64-character hexadecimal digest")
     endif()
-    if(NOT ARG_URL MATCHES "^https://" AND
-       NOT (PSLOG_DEPENDENCY_TEST_ALLOW_FILE_URL AND ARG_URL MATCHES "^file://"))
+    if(NOT ARG_URL MATCHES "^https://")
         message(FATAL_ERROR "${ARG_COMPONENT}: dependency URL must use HTTPS")
     endif()
 

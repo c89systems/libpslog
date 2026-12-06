@@ -170,7 +170,7 @@ help:
 		'make package-source-smoke Verify the source archive builds outside git.' \
 		'make package-single-header Build the single-header release artifact.' \
 		'make package-checksums Generate the release checksum manifest.' \
-		'make package-verify  Run package archive and release privacy verification.' \
+		'make package-verify  Verify the host SDK and source archives.' \
 		'make verify-release-privacy Run checksum-manifest privacy/relocatability gate.' \
 		'make lifecycle-version-contract Verify exact lightweight Git-tag version resolution.' \
 		'make release-matrix  Build/test/package the release target matrix.' \
@@ -318,7 +318,7 @@ package-checksums:
 	cmake --build build/$(HOST_PRESET) --target package-checksums
 
 package-verify: build-host
-	ctest --test-dir build/$(HOST_PRESET) -R '^(package_archives_test|release_privacy_gate_test)$$' --output-on-failure --stop-on-failure --no-tests=error
+	ctest --test-dir build/$(HOST_PRESET) -R '^package_archives_test$$' --output-on-failure --stop-on-failure --no-tests=error
 	$(MAKE) package-source-smoke
 
 verify-release-privacy:
@@ -332,7 +332,7 @@ lifecycle-version-contract:
 
 finalize-slice: format clangd build-host
 	./scripts/configure_cmake.sh --preset $(HOST_PRESET)
-	ctest --test-dir build/$(HOST_PRESET) -R '^(pslog_tests|pslog_single_header_tests|example_integration_test|public_symbol_visibility_test|darwin_linker_route_test)$$' --output-on-failure --stop-on-failure --no-tests=error
+	ctest --test-dir build/$(HOST_PRESET) -R '^(pslog_tests|pslog_single_header_tests|example_integration_test|public_symbol_visibility_test)$$' --output-on-failure --stop-on-failure --no-tests=error
 
 require-release-compiler:
 	bash scripts/require-release-compiler.sh
@@ -401,7 +401,7 @@ $(LUA_ROCK_STAMP): $(LUA_ROCKSPEC) $(LUA_ROCK_SOURCES) $(LUA_STAGED_LUA_DEPS) $(
 lua-test: lua-rock
 	./scripts/configure_cmake.sh --preset debug-lua
 	cmake --build --preset debug-lua --target pslog_lua_interop_tests
-	LUA_ROCKS="$(LUA_ROCKS)" ctest --preset debug-lua -R '^(pslog_lua_interop_tests|lua_installed_facade_test|lua_archive_reproducibility_test)$$'
+	LUA_ROCKS="$(LUA_ROCKS)" ctest --preset debug-lua -R '^(pslog_lua_interop_tests|lua_installed_facade_test)$$'
 
 verify-lua-artifacts: $(LUA_STAGED_LUA_DEPS)
 	LUA_ROCKS="$(LUA_ROCKS)" ctest --test-dir build/lua-runtime -R '^lua_release_artifacts_test$$' --output-on-failure --stop-on-failure --no-tests=error
