@@ -39,6 +39,7 @@ else()
     endif()
     execute_process(COMMAND ${package_command} COMMAND_ERROR_IS_FATAL ANY)
     file(SHA256 "${archive}" digest)
+    file(COPY_FILE "${archive}" "${package_work}/first.tar.gz")
     # Check the real strip tool and changing staging mtimes, independently of
     # the deterministic tar fixture. This test never replaces shipping bytes.
     execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
