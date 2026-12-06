@@ -24,10 +24,10 @@ jobs:
         shell: bash
         run: |
           test "$(uname -m)" = arm64
-          for formula in bash clang-format gnu-tar ninja pkgconf; do
+          for formula in bash clang-format gnu-tar gzip ninja pkgconf; do
             brew list --versions "$formula" || brew install "$formula"
           done
-          printf '%s\n' "$(brew --prefix bash)/bin" >> "$GITHUB_PATH"
+          printf '%s\n' "$(brew --prefix bash)/bin" "$(brew --prefix gzip)/bin" >> "$GITHUB_PATH"
           {
             printf 'CC=%s\n' "$(xcrun --find clang)"
             printf 'CXX=%s\n' "$(xcrun --find clang++)"

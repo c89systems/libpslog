@@ -320,7 +320,7 @@ The full Lua API reference lives in [`lua/README.md`](lua/README.md).
 - `dist/lua-pslog-<version>-1.rockspec`
 - `dist/lua-pslog-<version>-1.src.rock`
 
-Release packaging uses GNU tar and gzip; Lua source-rock packaging also requires
+Release packaging uses GNU tar and GNU gzip. Lua source-rock packaging also requires
 the host `zip` and LuaRocks tools. Tar entries have sorted names, epoch timestamps,
 numeric root ownership and normalized permissions that preserve executable bits.
 Gzip omits input names and timestamps. Source rocks use fixed ZIP timestamps and
