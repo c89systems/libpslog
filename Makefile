@@ -109,7 +109,6 @@ RELEASE_TIMING_FILE := $(CURDIR)/build/release-timings.tsv
 	package-single-header \
 	package-checksums \
 	package-verify \
-	verify-release-archives \
 	verify-release-privacy \
 	lifecycle-version-contract \
 	release-matrix \
@@ -170,7 +169,6 @@ help:
 		'make package-single-header Build the single-header release artifact.' \
 		'make package-checksums Generate the release checksum manifest.' \
 		'make package-verify  Run package archive and release privacy verification.' \
-		'make verify-release-archives Alias for make package-verify.' \
 		'make verify-release-privacy Run checksum-manifest privacy/relocatability gate.' \
 		'make lifecycle-version-contract Verify exact lightweight Git-tag version resolution.' \
 		'make release-matrix  Build/test/package the release target matrix.' \
@@ -234,7 +232,7 @@ test-host: build-host
 	ctest --preset $(HOST_PRESET) --output-on-failure
 
 gobencher-tests: build-host lua-rock $(GO_PRODUCTION_DATASET) $(GO_CKVFMT_WRAPPERS)
-	cd gobencher && "$(CURDIR)/scripts/local-go.sh" test ./...
+	cd gobencher && "$(CURDIR)/scripts/local-go.sh" test -count=1 ./...
 
 bench-freeze-baseline: build-host lua-rock $(GO_PRODUCTION_DATASET) $(GO_CKVFMT_WRAPPERS)
 	CC="$(HOST_C_COMPILER)" CXX="$(HOST_CXX_COMPILER)" ./bench/run_rebaseline.sh
@@ -253,7 +251,6 @@ valgrind: configure-debug
 
 coverage:
 	./scripts/configure_cmake.sh --preset $(COVERAGE_PRESET)
-	cmake --build --preset $(COVERAGE_PRESET)
 	cmake --build --preset coverage-report
 
 fuzz:
@@ -321,8 +318,6 @@ package-checksums:
 package-verify: build-host
 	ctest --test-dir build/$(HOST_PRESET) -R '^(package_archives_test|release_privacy_gate_test)$$' --output-on-failure --stop-on-failure --no-tests=error
 	$(MAKE) package-source-smoke
-
-verify-release-archives: package-verify
 
 verify-release-privacy:
 	./scripts/verify_release_privacy.sh --build-dir build/$(HOST_PRESET) --target-id x86_64-linux-gnu --darwin-build-dir build/arm64-apple-darwin-release

@@ -6697,6 +6697,14 @@ static void *run_tests_on_worker(void *userdata) {
 int main(void) {
   pthread_t worker;
   int result;
+  int major;
+  int minor;
+  int patch;
+
+  TEST_ASSERT(
+      sscanf(PSLOG_VERSION_STRING, "%d.%d.%d", &major, &minor, &patch) == 3);
+  TEST_ASSERT(major == PSLOG_VERSION_MAJOR && minor == PSLOG_VERSION_MINOR &&
+              patch == PSLOG_VERSION_PATCH);
 
   result = 1;
   TEST_ASSERT(atexit(test_buffers_release) == 0);

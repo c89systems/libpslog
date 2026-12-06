@@ -206,15 +206,16 @@ export PKG_CONFIG_PATH="$sdk/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 
 ```cmake
 set(CMAKE_PREFIX_PATH "/path/to/libpslog-<version>-<target>")
-find_package(pslog CONFIG REQUIRED)
+find_package(pslog 0.1.0 CONFIG REQUIRED)
 target_link_libraries(example PRIVATE pslog::pslog)
 ```
 
 The default CMake target links the shared library. Use `pslog::pslog_static`
 when a static link is preferred.
 
-For versioned CMake discovery, request a baseline in the same minor release
-line. The SDK uses shared-library ABI version 0.
+For versioned CMake discovery, request the oldest SDK your source needs.
+Released SDKs support requests from `0.1.0` through their own version, across
+major and minor releases. The shared library uses ABI version 0.
 
 After a normal build, `cmake --install build/host --prefix /path/to/sdk`
 installs the public libraries, headers, CMake/pkg-config metadata and notices.

@@ -10,6 +10,14 @@ endif()
 
 project(libpslog VERSION ${PSLOG_RESOLVED_VERSION} LANGUAGES C)
 
+# Oldest released SDK baseline for source consumers. Shared-library ABI is separate.
+set(PSLOG_SDK_COMPATIBILITY_FLOOR "0.1.0")
+if(PROJECT_VERSION STREQUAL "0.0.0")
+    set(PSLOG_SDK_COMPATIBILITY_FLOOR "0.0.0")
+elseif(PROJECT_VERSION VERSION_LESS PSLOG_SDK_COMPATIBILITY_FLOOR)
+    message(FATAL_ERROR "SDK version ${PROJECT_VERSION} is below its compatibility floor ${PSLOG_SDK_COMPATIBILITY_FLOOR}")
+endif()
+
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 get_property(PSLOG_VERIFIED_C_COMPILER GLOBAL PROPERTY PSLOG_VERIFIED_C_COMPILER)
@@ -503,6 +511,7 @@ if(PSLOG_BUILD_TESTS)
             -DPSLOG_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}
             -DPSLOG_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
             -DPSLOG_VERSION=${PSLOG_RESOLVED_VERSION}
+            -DPSLOG_SDK_COMPATIBILITY_FLOOR=${PSLOG_SDK_COMPATIBILITY_FLOOR}
         -DPSLOG_TARGET_ID=${PSLOG_TARGET_ID}
         -DPSLOG_STATIC_LIB_NAME=$<TARGET_FILE_NAME:pslog_static>
         -DPSLOG_SHARED_LIB_NAME=$<TARGET_FILE_NAME:pslog_shared>
@@ -884,9 +893,11 @@ if(PSLOG_BUILD_TESTS)
     add_custom_target(pslog_ctest_prerequisites
         DEPENDS pslog_tests pslog_valgrind_facade_tests pslog_single_header_tests pslog_shared
     )
-    if(TARGET pslog_runtime_probe)
-        add_dependencies(pslog_ctest_prerequisites pslog_runtime_probe)
-    endif()
+    foreach(test_target pslog_runtime_probe pslog_debug_worker_stack_test pslog_lua_interop_tests)
+        if(TARGET ${test_target})
+            add_dependencies(pslog_ctest_prerequisites ${test_target})
+        endif()
+    endforeach()
     set_property(TEST pslog_tests pslog_valgrind_facade_tests
         pslog_single_header_tests package_archives_test
         public_symbol_visibility_test example_integration_test
@@ -1046,8 +1057,11 @@ configure_file(cmake/pslogConfig.cmake.in "${PSLOG_PACKAGE_METADATA_DIR}/pslogCo
 file(GENERATE OUTPUT "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfig.cmake"
     INPUT "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfig.cmake.in")
 include(CMakePackageConfigHelpers)
-write_basic_package_version_file("${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersion.cmake"
-    VERSION "${PROJECT_VERSION}" COMPATIBILITY SameMinorVersion)
+write_basic_package_version_file("${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersionBasic.cmake"
+    VERSION "${PROJECT_VERSION}" COMPATIBILITY AnyNewerVersion)
+file(READ "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersionBasic.cmake" PSLOG_PACKAGE_VERSION_CHECK)
+configure_file(cmake/pslogConfigVersion.cmake.in
+    "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersion.cmake" @ONLY)
 install(FILES "${PSLOG_PACKAGE_METADATA_DIR}/pslog.pc" DESTINATION lib/pkgconfig)
 install(FILES "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfig.cmake"
     "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersion.cmake" DESTINATION lib/cmake/pslog)

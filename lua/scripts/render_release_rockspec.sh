@@ -16,7 +16,7 @@ source_url="git+https://github.com/c89systems/libpslog.git"
 source_tag=""
 tag_line=""
 
-if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
   printf 'invalid version %s; expected X.Y.Z\n' "$version" >&2
   exit 1
 fi

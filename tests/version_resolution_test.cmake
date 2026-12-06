@@ -136,7 +136,7 @@ if(NOT candidate_probe_contents STREQUAL "2.3.4")
     message(FATAL_ERROR "expected the candidate override to resolve to 2.3.4, got '${candidate_probe_contents}'")
 endif()
 
-foreach(invalid_override IN ITEMS "1.2.3;invalid" "1.2.3+build.1" "1.2.3-rc.1")
+foreach(invalid_override IN ITEMS "1.2.3;invalid" "1.2.3+build.1" "1.2.3-rc.1" "0.01.2")
     execute_process(
         COMMAND "${CMAKE_COMMAND}"
             "-DPSLOG_VERSION_SOURCE_DIR=${repo_dir}"

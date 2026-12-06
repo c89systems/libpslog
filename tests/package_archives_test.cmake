@@ -5,15 +5,11 @@ if(NOT DEFINED PSLOG_CROSSCOMPILING)
 endif()
 
 set(archive_name "libpslog-${PSLOG_VERSION}-${PSLOG_TARGET_ID}.tar.gz")
-if(PSLOG_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.[0-9]+$")
-    set(pslog_major "${CMAKE_MATCH_1}")
-    set(pslog_minor "${CMAKE_MATCH_2}")
-    set(pslog_minimum "${pslog_major}.${pslog_minor}.0")
-    if(pslog_minor GREATER 0)
-        math(EXPR older_minor "${pslog_minor} - 1")
-        set(pslog_older_baseline "${pslog_major}.${older_minor}.0")
-    endif()
-endif()
+string(REPLACE "." ";" version_components "${PSLOG_VERSION}")
+list(GET version_components 0 pslog_major)
+list(GET version_components 1 pslog_minor)
+list(GET version_components 2 pslog_patch)
+math(EXPR next_major "${pslog_major} + 1")
 if("$ENV{PSLOG_VERIFY_DIST_SDK}" STREQUAL "1")
     set(archive "${PSLOG_ROOT}/dist/${archive_name}")
 else()
@@ -230,17 +226,17 @@ function(assert_archive_layout archive_path)
 "cmake_minimum_required(VERSION 3.21)
 project(pslog_package_consumer C)
 list(APPEND CMAKE_FIND_ROOT_PATH \"${extracted_package_root}\")
-find_package(pslog 999999.0.0 CONFIG QUIET PATHS \"${extracted_package_root}\" NO_DEFAULT_PATH)
+find_package(pslog ${next_major}.0.0 CONFIG QUIET PATHS \"${extracted_package_root}\" NO_DEFAULT_PATH)
 if(pslog_FOUND)
-    message(FATAL_ERROR \"accepted an incompatible pslog version\")
+    message(FATAL_ERROR \"accepted a request newer than the installed SDK\")
 endif()
-if(NOT \"${pslog_older_baseline}\" STREQUAL \"\")
-    find_package(pslog ${pslog_older_baseline} CONFIG QUIET PATHS \"${extracted_package_root}\" NO_DEFAULT_PATH)
+if(NOT \"${PSLOG_SDK_COMPATIBILITY_FLOOR}\" STREQUAL \"0.0.0\")
+    find_package(pslog 0.0.0 CONFIG QUIET PATHS \"${extracted_package_root}\" NO_DEFAULT_PATH)
     if(pslog_FOUND)
-        message(FATAL_ERROR \"accepted pslog from a different minor release\")
+        message(FATAL_ERROR \"accepted a request below the SDK compatibility floor\")
     endif()
 endif()
-find_package(pslog ${pslog_minimum} CONFIG REQUIRED)
+find_package(pslog ${PSLOG_SDK_COMPATIBILITY_FLOOR} CONFIG REQUIRED)
 add_executable(pslog_package_consumer main.c \"${PSLOG_TEST_STACK_SOURCE}\")
 target_link_libraries(pslog_package_consumer PRIVATE pslog::pslog)
 target_compile_options(pslog_package_consumer PRIVATE -std=c89 -Wall -Wextra -Wpedantic -Werror)
@@ -264,7 +260,10 @@ target_link_options(pslog_packaged_example PRIVATE \${local_link_flags})
 int main(void) {
     pslog_config config;
     pslog_default_config(&config);
-    return config.mode == PSLOG_MODE_CONSOLE ? 0 : 1;
+    return config.mode == PSLOG_MODE_CONSOLE &&
+        PSLOG_VERSION_MAJOR == ${pslog_major} &&
+        PSLOG_VERSION_MINOR == ${pslog_minor} &&
+        PSLOG_VERSION_PATCH == ${pslog_patch} ? 0 : 1;
 }
 ")
 
@@ -342,7 +341,7 @@ int main(void) {
         execute_process(
             COMMAND "${CMAKE_COMMAND}" -E env
                     "PKG_CONFIG_PATH=" "PKG_CONFIG_LIBDIR=${extracted_package_root}/lib/pkgconfig"
-                    "${PKG_CONFIG_BIN}" ${pkg_options} --cflags --libs pslog
+                    "${PKG_CONFIG_BIN}" ${pkg_options} --cflags --libs "pslog >= ${PSLOG_SDK_COMPATIBILITY_FLOOR}"
             RESULT_VARIABLE pkg_config_result
             OUTPUT_VARIABLE pkg_config_flags
             ERROR_VARIABLE pkg_config_stderr

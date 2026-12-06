@@ -30,7 +30,7 @@ bash "$repo_root/scripts/require-release-compiler.sh"
 
 exact_tags=()
 while IFS= read -r tag; do
-  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+  [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || continue
   if git -C "$repo_root" symbolic-ref --quiet "refs/tags/$tag" >/dev/null 2>&1 ||
      [[ "$(git -C "$repo_root" cat-file -t "refs/tags/$tag")" != commit ]]; then
     die "exact release tag $tag must be lightweight, not annotated or symbolic"

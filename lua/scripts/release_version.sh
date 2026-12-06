@@ -3,7 +3,7 @@ set -euo pipefail
 
 root=$(CDPATH= cd -- "${1:-.}" && pwd -P)
 candidate=${2:-${PSLOG_VERSION_OVERRIDE:-}}
-version_pattern='^[0-9]+\.[0-9]+\.[0-9]+$'
+version_pattern='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 die() { printf 'release version: %s\n' "$*" >&2; exit 1; }
 
 if [[ -e "$root/.git" ]]; then
