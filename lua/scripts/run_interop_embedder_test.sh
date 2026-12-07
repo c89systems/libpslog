@@ -129,13 +129,10 @@ installed_consumer_src="${repo_root}/tests/lua_interop_installed_consumer.c"
     -I"${installed_header_dir}" -I"${sdk_include_dir}" "${lua_cflags}" \
     -c "${facade_root}/lua/src/pslog_lua.c" -o "${out_dir}/facade.o"
 
-cxx_bin="${CXX:-}"
-if [ -z "${cxx_bin}" ]; then
-    cxx_bin=$(sed -n 's/^CMAKE_CXX_COMPILER:[^=]*=//p' "${cache_file}" | tail -n 1)
-fi
+cxx_bin=$(sed -n 's/^CMAKE_CXX_COMPILER:[^=]*=//p' "${cache_file}" | tail -n 1)
 if [ -z "${cxx_bin}" ]; then
     case "$(uname -s):${host_compiler_override:-OFF}" in
-        Darwin:*|*:ON) cxx_bin=$(command -v c++ 2>/dev/null || true) ;;
+        Darwin:*|*:ON) cxx_bin=$(command -v -- "${CXX:-c++}" 2>/dev/null || true) ;;
     esac
 fi
 if [ -z "${cxx_bin}" ] || [ ! -x "${cxx_bin}" ]; then
