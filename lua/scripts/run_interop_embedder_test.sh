@@ -122,6 +122,7 @@ if [ -z "${installed_core}" ]; then
 fi
 
 installed_consumer_src="${repo_root}/tests/lua_interop_installed_consumer.c"
+lua_modules="${rock_tree}/share/lua/5.5"
 
 # Build the facade once for an embedding consumer of the installed static SDK.
 "${cc_bin}" -std=c99 -Wall -Wextra -Werror ${cflags} \
@@ -168,6 +169,7 @@ for language in c89 c++; do
             "${private_rpath}${sdk_lib_dir}" \
             "${private_rpath}$(dirname "${installed_core}")" \
             -o "${installed_consumer_bin}"
-        run_consumer "${installed_consumer_bin}"
+        run_consumer env "LUA_PATH_5_5=${lua_modules}/?.lua;${lua_modules}/?/init.lua" \
+            "${installed_consumer_bin}"
     done
 done
