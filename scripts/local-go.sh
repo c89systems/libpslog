@@ -24,6 +24,7 @@ esac
 native_inputs=$(cmake -E sha256sum \
     "$repo_root/build/host/libpslog.a" "$repo_root/build/lua-host/lib/liblua.a" \
     "$repo_root"/build/lua-host/include/*.h "$repo_root"/build/lua-sdk/include/*.h \
+    "$repo_root/bench/bench_liblogger.h" "$repo_root/bench/bench_quill.h" \
     "$repo_root/include/pslog_lua.h" "$repo_root/lua/src/pslog_lua.c")
 native_digest=$(printf '%s\n' "$native_inputs" | "$repo_root/scripts/sha256_files.sh" -)
 export CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} -DPSLOG_GOBENCH_NATIVE_INPUTS=0x${native_digest%% *}"
