@@ -37,16 +37,16 @@ install(FILES "${source}/lua.h" "${source}/luaconf.h" "${source}/lauxlib.h" "${s
 enable_testing()
 get_filename_component(pslog_root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 set(stage "${pslog_root}/build/lua-host")
+set(staged_files "${stage}/include/lua.h" "${stage}/include/luaconf.h"
+    "${stage}/include/lauxlib.h" "${stage}/include/lualib.h" "${stage}/lib/liblua.a")
 add_custom_command(
-    OUTPUT "${stage}/.staged.stamp"
-    BYPRODUCTS "${stage}/include/lua.h" "${stage}/include/luaconf.h"
-        "${stage}/include/lauxlib.h" "${stage}/include/lualib.h" "${stage}/lib/liblua.a"
+    OUTPUT "${stage}/.staged.stamp" ${staged_files}
     COMMAND "${CMAKE_COMMAND}" -E env --unset=DESTDIR
         "${CMAKE_COMMAND}" --install "${CMAKE_BINARY_DIR}" --prefix "${stage}"
     COMMAND "${CMAKE_COMMAND}" -E touch "${stage}/.staged.stamp"
     DEPENDS lua "${source}/lua.h" "${source}/luaconf.h" "${source}/lauxlib.h" "${source}/lualib.h"
     VERBATIM)
-add_custom_target(stage-lua DEPENDS pslog_lua "${stage}/.staged.stamp")
+add_custom_target(stage-lua DEPENDS pslog_lua "${stage}/.staged.stamp" ${staged_files})
 
 add_test(NAME lua_release_artifacts_test
     COMMAND "${CMAKE_COMMAND}" "-DPSLOG_ROOT=${pslog_root}"
