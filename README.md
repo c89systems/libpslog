@@ -412,8 +412,9 @@ Inspect the latest completed report with:
 column -t -s $'\t' build/release-timings.tsv
 ```
 
-The matrix uses the host Release build for the native glibc SDK. It builds each
-other SDK with its target preset and tests the extracted archive. Linux tests
+The matrix builds each SDK with its target release preset and tests the
+extracted archive. The native glibc SDK uses the `x86_64-linux-gnu-release`
+preset. Keep developer flags in the separate `host` preset. Linux tests
 run natively or under QEMU. Darwin verification inspects arm64 Mach-O and links
 installed consumers through the selected osxcross tools.
 

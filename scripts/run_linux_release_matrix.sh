@@ -13,24 +13,19 @@ for command in cmake ctest make "$LUA_ROCKS" qemu-aarch64 qemu-arm; do
 done
 ./scripts/run_timed.sh arm64-apple-darwin:configure ./scripts/configure_cmake.sh --preset arm64-apple-darwin-release
 
-# Local preparation and the stock host preset share the native Release producer.
-./scripts/run_timed.sh host:configure ./scripts/configure_cmake.sh --preset host
+native_build=build/x86_64-linux-gnu-release
 while IFS= read -r target; do
     preset="$target-release"
-    test_preset="$preset"
-    if [[ "$target" == x86_64-linux-gnu ]]; then
-        preset=host
-        test_preset=native-release
-    elif [[ "$target" != arm64-apple-darwin ]]; then
+    if [[ "$target" != arm64-apple-darwin ]]; then
         ./scripts/run_timed.sh "$target:configure" ./scripts/configure_cmake.sh --preset "$preset"
     fi
     build_dir="build/$preset"
     ./scripts/run_timed.sh "$target:build-and-package" cmake --build "$build_dir" --target pslog_ctest_prerequisites package-archive
-    ./scripts/run_timed.sh "$target:test" env PSLOG_VERIFY_DIST_SDK=1 ctest --preset "$test_preset"
+    ./scripts/run_timed.sh "$target:test" env PSLOG_VERIFY_DIST_SDK=1 ctest --preset "$preset"
 done < cmake/release-targets.txt
 
 ./scripts/run_timed.sh release-matrix:source-smoke make package-source-smoke
-./scripts/run_timed.sh release-matrix:single-header cmake --build build/host --target package-single-header
+./scripts/run_timed.sh release-matrix:single-header cmake --build "$native_build" --target package-single-header
 ./scripts/run_timed.sh release-matrix:lua-artifacts make release-lua-artifacts verify-lua-artifacts
-./scripts/run_timed.sh release-matrix:checksums cmake --build build/host --target package-checksums
-./scripts/run_timed.sh release-matrix:privacy ./scripts/verify_release_privacy.sh --build-dir build/host --target-id x86_64-linux-gnu --darwin-build-dir build/arm64-apple-darwin-release
+./scripts/run_timed.sh release-matrix:checksums cmake --build "$native_build" --target package-checksums
+./scripts/run_timed.sh release-matrix:privacy make verify-release-privacy

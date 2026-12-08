@@ -35,7 +35,7 @@
       "name": "x86_64-linux-gnu-release",
       "inherits": "host",
       "toolchainFile": "${sourceDir}/cmake/toolchains/linux-x86_64-gnu.cmake",
-      "cacheVariables": { "PSLOG_TARGET_ID": "x86_64-linux-gnu" }
+      "cacheVariables": { "PSLOG_TARGET_ID": "x86_64-linux-gnu", "PSLOG_BUILD_BENCHMARKS": "OFF" }
     },
     {
       "name": "x86_64-linux-musl-release",

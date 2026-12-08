@@ -169,16 +169,21 @@ option(PSLOG_BENCHMARK_WITH_LIBLOGGER "Enable optional benchmark-only liblogger 
 option(PSLOG_BENCHMARK_WITH_QUILL "Enable optional benchmark-only Quill comparisons" OFF)
 option(PSLOG_ENABLE_COVERAGE "Build test targets with gcov coverage instrumentation" OFF)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/pslog_dependencies.cmake")
-set(PSLOG_LUA_STAGE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/build/lua-host" CACHE PATH
-    "Repository-local staged Lua 5.5 development root")
-set(PSLOG_LUA_SDK_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/build/lua-sdk" CACHE PATH
-    "Repository-local installed libpslog SDK prefix used by Lua checks")
+set(PSLOG_LUA_STAGE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/build/lua-host")
+set(PSLOG_LUA_SDK_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/build/lua-sdk")
 set(PSLOG_LUA_STAGE_INCLUDE_DIR "${PSLOG_LUA_STAGE_ROOT}/include")
 set(PSLOG_LUA_STAGE_LIBRARY "${PSLOG_LUA_STAGE_ROOT}/lib/liblua.a")
 set(PSLOG_LUA_SDK_INCLUDE_DIR "${PSLOG_LUA_SDK_PREFIX}/include")
 set(PSLOG_LUA_SDK_LIBRARY
     "${PSLOG_LUA_SDK_PREFIX}/lib/${CMAKE_SHARED_LIBRARY_PREFIX}pslog${CMAKE_SHARED_LIBRARY_SUFFIX}")
 if(PSLOG_BUILD_LUA)
+    foreach(root IN ITEMS PSLOG_LUA_STAGE_ROOT PSLOG_LUA_SDK_PREFIX)
+        if(DEFINED CACHE{${root}} AND NOT "$CACHE{${root}}" STREQUAL "${${root}}")
+            message(FATAL_ERROR
+                "Installed Lua tests use the layout produced by make lua-rock. "
+                "Remove the ${root} cache override (-U${root}) and run make lua-rock.")
+        endif()
+    endforeach()
     foreach(required_lua_path IN ITEMS
             "${PSLOG_LUA_STAGE_INCLUDE_DIR}/lua.h"
             "${PSLOG_LUA_STAGE_LIBRARY}"
@@ -346,10 +351,13 @@ set_target_properties(pslog_static PROPERTIES
 if(PSLOG_BUILD_TESTS)
     enable_testing()
     if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
-       AND PSLOG_NATIVE_EXECUTION AND PSLOG_TARGET_LIBC STREQUAL "gnu"
-       AND NOT PSLOG_ALLOW_HOST_COMPILER)
-        set(PSLOG_TEST_STACK_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/debug_worker_stack.c")
-        set(PSLOG_TEST_STACK_ENV "GLIBC_TUNABLES=glibc.pthread.stack_cache_size=0")
+       AND PSLOG_NATIVE_EXECUTION)
+        include(CheckSymbolExists)
+        check_symbol_exists(__GLIBC__ "features.h" PSLOG_TEST_LIBC_GLIBC)
+        if(PSLOG_TEST_LIBC_GLIBC)
+            set(PSLOG_TEST_STACK_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/debug_worker_stack.c")
+            set(PSLOG_TEST_STACK_ENV "GLIBC_TUNABLES=glibc.pthread.stack_cache_size=0")
+        endif()
     endif()
 
     function(pslog_set_test_properties test_name test_labels test_timeout)
@@ -760,8 +768,7 @@ install(FILES "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfig.cmake"
 install(FILES LICENSE examples/example.c DESTINATION share/doc/libpslog)
 install(FILES cmake/README.sdk.md DESTINATION share/doc/libpslog RENAME README.md)
 
-if(CMAKE_CURRENT_BINARY_DIR STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/build/host"
-   AND PSLOG_LUA_SDK_PREFIX STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/build/lua-sdk")
+if(CMAKE_CURRENT_BINARY_DIR STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/build/host")
     add_custom_command(
         OUTPUT "${PSLOG_LUA_SDK_PREFIX}/.installed.stamp"
         BYPRODUCTS "${PSLOG_LUA_SDK_INCLUDE_DIR}/pslog.h"

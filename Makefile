@@ -322,7 +322,7 @@ package-verify: build-host
 	$(MAKE) package-source-smoke
 
 verify-release-privacy:
-	./scripts/verify_release_privacy.sh --build-dir build/$(HOST_PRESET) --target-id x86_64-linux-gnu --darwin-build-dir build/arm64-apple-darwin-release
+	./scripts/verify_release_privacy.sh --build-dir build/x86_64-linux-gnu-release --target-id x86_64-linux-gnu --darwin-build-dir build/arm64-apple-darwin-release
 
 release-matrix:
 	LUA_ROCKS="$(LUA_ROCKS)" ./scripts/run_linux_release_matrix.sh
@@ -394,9 +394,13 @@ $(LUA_STAGED_LUA_DEPS): FORCE
 $(LUA_SDK_STAMP): build-host
 	cmake --build --preset $(HOST_PRESET) --target stage-lua-sdk
 
-$(LUA_ROCK_STAMP): $(LUA_ROCKSPEC) $(LUA_ROCK_SOURCES) $(LUA_STAGED_LUA_DEPS) $(LUA_SDK_STAMP)
-	bash lua/scripts/build_local_rock.sh "$(LUA_ROCKS)" "$(CURDIR)/$(LUA_ROCKSPEC)" "$(CURDIR)/$(LUA_ROCK_TREE)" "$(HOST_C_COMPILER)"
-	touch "$(LUA_ROCK_STAMP)"
+# The stamp records the resolved tool used by the last successful install.
+$(LUA_ROCK_STAMP): $(LUA_ROCKSPEC) $(LUA_ROCK_SOURCES) $(LUA_STAGED_LUA_DEPS) $(LUA_SDK_STAMP) FORCE
+	@set -eu; rocks=$$(type -P -- "$(LUA_ROCKS)") || { printf 'LuaRocks executable unavailable: %s\n' "$(LUA_ROCKS)" >&2; exit 1; }; \
+	if [[ -z "$(filter-out FORCE,$?)" && -f "$@" && ! "$$rocks" -nt "$@" && "$$(cat "$@")" == "$$rocks" ]]; then exit 0; fi; \
+	rm -f "$@"; \
+	bash lua/scripts/build_local_rock.sh "$$rocks" "$(CURDIR)/$(LUA_ROCKSPEC)" "$(CURDIR)/$(LUA_ROCK_TREE)" "$(HOST_C_COMPILER)"; \
+	printf '%s\n' "$$rocks" > "$@"
 
 lua-test: lua-rock
 	./scripts/configure_cmake.sh --preset debug-lua

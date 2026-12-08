@@ -74,7 +74,8 @@ if [ "$(uname -s)" != Darwin ]; then
         printf 'lua interop embedder test: missing Bootlin ELF runtime flags in %s\n' "${cache_file}" >&2
         exit 1
     fi
-    if [ "$host_compiler_override" != ON ] && grep -Fxq 'CMAKE_BUILD_TYPE:STRING=Debug' "$cache_file"; then
+    if grep -Fxq 'CMAKE_BUILD_TYPE:STRING=Debug' "$cache_file" &&
+        grep -Fxq 'PSLOG_TEST_LIBC_GLIBC:INTERNAL=1' "$cache_file"; then
         stack_source="$repo_root/tests/debug_worker_stack.c"
     fi
 fi
