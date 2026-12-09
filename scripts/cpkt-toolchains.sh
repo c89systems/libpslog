@@ -124,6 +124,7 @@ bootlin_ready() {
 
 osxcross_candidate() {
   local root=${OSXCROSS_ROOT:-${HOME:-}/.local/cross/osxcross} prefix candidate sdk required
+  local probe_output probe_failure=
   local -a prefixes=()
   [[ ! -v OSXCROSS_SDKROOT || ${OSXCROSS_SDKROOT:-} == /* ]] || return 1
   [[ -d "$root" ]] || return 1
@@ -156,9 +157,18 @@ osxcross_candidate() {
     for required in usr/include/stdio.h usr/lib/libSystem.tbd; do
       [[ -f "$sdk/$required" && -s "$sdk/$required" ]] || continue 2
     done
+    # osxcross-conf can report an override that the compiler rejects.
+    if ! probe_output=$("$root/bin/$prefix-clang" -### -isysroot "$sdk" -x c /dev/null -o /dev/null 2>&1); then
+      printf -v probe_failure '%s rejected SDK %s. Check OSXCROSS_SDKROOT (%s).\n%s' \
+        "$prefix-clang" "$sdk" "${OSXCROSS_SDKROOT-(unset)}" "$probe_output"
+      continue
+    fi
     printf 'osxcross|%s|%s|%s\n' "$root" "$prefix" "$sdk"
     return 0
   done
+  if [[ -n "$probe_failure" ]]; then
+    printf 'cpkt-toolchains: %s\n' "$probe_failure" >&2
+  fi
   return 1
 }
 
