@@ -11,10 +11,31 @@ export LUA_ROCKS=${LUA_ROCKS:-luarocks}
 for command in cmake ctest make "$LUA_ROCKS" qemu-aarch64 qemu-arm; do
     command -v "$command" >/dev/null || { printf 'release matrix requires %s\n' "$command" >&2; exit 1; }
 done
+darwin_build="$repo_root/build/arm64-apple-darwin-release"
 ./scripts/run_timed.sh arm64-apple-darwin:configure ./scripts/configure_cmake.sh --preset arm64-apple-darwin-release
+
+darwin_cache_value() {
+    sed -n "s|^$1:[^=]*=||p" "$darwin_build/CMakeCache.txt"
+}
+darwin_resolver="$(darwin_cache_value CPKT_LIFECYCLE_SCRIPTS_DIR)/cpkt-toolchains.sh"
+darwin_tools=$("$darwin_resolver" discover arm64-apple-darwin)
+if ! grep -Fxq 'status=ready' <<<"$darwin_tools"; then
+    printf 'Darwin preflight toolchain is unavailable:\n%s\n' "$darwin_tools" >&2
+    exit 1
+fi
+for mapping in cc:CMAKE_C_COMPILER ld:CMAKE_LINKER sysroot:CMAKE_OSX_SYSROOT otool:CPKT_OTOOL; do
+    field=${mapping%%:*}
+    cache_key=${mapping#*:}
+    configured=$(darwin_cache_value "$cache_key")
+    if [[ -z "$configured" ]] || ! grep -Fxq -- "$field=$configured" <<<"$darwin_tools"; then
+        printf 'Darwin preflight resolver %s disagrees with configured %s=%s\n' \
+            "$darwin_resolver" "$cache_key" "$configured" >&2
+        exit 1
+    fi
+done
 # The configure entry point validates this checkout-owned build directory.
-./scripts/run_timed.sh arm64-apple-darwin:smoke ./scripts/cpkt-toolchains.sh smoke arm64-apple-darwin \
-    "$repo_root/build/arm64-apple-darwin-release"
+printf 'Darwin preflight resolver: %s\n' "$darwin_resolver"
+./scripts/run_timed.sh arm64-apple-darwin:smoke "$darwin_resolver" smoke arm64-apple-darwin "$darwin_build"
 
 native_build=build/x86_64-linux-gnu-release
 while IFS= read -r target; do
