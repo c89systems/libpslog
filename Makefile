@@ -397,9 +397,15 @@ $(LUA_SDK_STAMP): build-host
 # The stamp records the resolved tool used by the last successful install.
 $(LUA_ROCK_STAMP): $(LUA_ROCKSPEC) $(LUA_ROCK_SOURCES) $(LUA_STAGED_LUA_DEPS) $(LUA_SDK_STAMP) FORCE
 	@set -eu; rocks=$$(type -P -- "$(LUA_ROCKS)") || { printf 'LuaRocks executable unavailable: %s\n' "$(LUA_ROCKS)" >&2; exit 1; }; \
-	if [[ -z "$(filter-out FORCE,$?)" && -f "$@" && ! "$$rocks" -nt "$@" && "$$(cat "$@")" == "$$rocks" ]]; then exit 0; fi; \
+	rock_installed() { \
+		[[ -f "$(LUA_ROCK_TREE)/lib/lua/5.5/pslog/core.so" && \
+		   -f "$(LUA_ROCK_TREE)/share/lua/5.5/pslog/init.lua" && \
+		   -f "$(LUA_ROCK_TREE)/share/lua/5.5/pslog_lua.h" ]]; \
+	}; \
+	if [[ -z "$(filter-out FORCE,$?)" && -f "$@" && ! "$$rocks" -nt "$@" && "$$(cat "$@")" == "$$rocks" ]] && rock_installed; then exit 0; fi; \
 	rm -f "$@"; \
 	bash lua/scripts/build_local_rock.sh "$$rocks" "$(CURDIR)/$(LUA_ROCKSPEC)" "$(CURDIR)/$(LUA_ROCK_TREE)" "$(HOST_C_COMPILER)"; \
+	rock_installed || { printf 'LuaRocks did not install the libpslog module, facade, and interop header under %s\n' "$(LUA_ROCK_TREE)" >&2; exit 1; }; \
 	printf '%s\n' "$$rocks" > "$@"
 
 lua-test: lua-rock
