@@ -12,16 +12,12 @@ out_dir="${repo_root}/build/lua-interop"
 test_bin="${out_dir}/pslog_lua_interop_tests"
 installed_consumer_src="${out_dir}/installed_rock_consumer.c"
 installed_consumer_bin="${out_dir}/installed_rock_consumer"
-if [ "$(uname -s)" = Darwin ] && [ -n "${CC:-}" ]; then
-    cc_bin="${CC}"
-else
-    cache_file="${build_dir}/CMakeCache.txt"
-    if [ ! -f "${cache_file}" ]; then
-        printf 'lua interop embedder test: missing configured compiler cache: %s\n' "${cache_file}" >&2
-        exit 1
-    fi
-    cc_bin=$(sed -n 's/^CMAKE_C_COMPILER:[^=]*=//p' "${cache_file}" | tail -n 1)
+cache_file="${build_dir}/CMakeCache.txt"
+if [ ! -f "${cache_file}" ]; then
+    printf 'lua interop embedder test: missing configured compiler cache: %s\n' "${cache_file}" >&2
+    exit 1
 fi
+cc_bin=$(sed -n 's/^CMAKE_C_COMPILER:[^=]*=//p' "${cache_file}" | tail -n 1)
 if [ -z "${cc_bin}" ] || [ ! -x "${cc_bin}" ]; then
     printf 'lua interop embedder test: configured C compiler is unavailable: %s\n' "${cc_bin:-<empty>}" >&2
     exit 1
@@ -33,7 +29,6 @@ lua_include_dir="${lua_stage_dir}/include"
 lua_lib_dir="${lua_stage_dir}/lib"
 sdk_include_dir="${sdk_prefix}/include"
 sdk_lib_dir="${sdk_prefix}/lib"
-cache_file="${build_dir}/CMakeCache.txt"
 sdk_shared_lib=
 for candidate in "${sdk_lib_dir}/libpslog.so" "${sdk_lib_dir}/libpslog.dylib"; do
     if [ -e "${candidate}" ]; then
