@@ -4,7 +4,7 @@ function(pslog_assert_linux_runpath path)
     if(NOT magic STREQUAL "7f454c46")
         return()
     endif()
-    execute_process(COMMAND "${PSLOG_READELF}" -W -h -l -d -s "${path}"
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env LC_ALL=C "${PSLOG_READELF}" -W -h -l -d -s "${path}"
         RESULT_VARIABLE result OUTPUT_VARIABLE metadata ERROR_VARIABLE error)
     if(NOT result EQUAL 0 OR NOT metadata MATCHES "ELF Header:")
         message(FATAL_ERROR "Cannot inspect ELF release artifact: ${path}\n${error}")

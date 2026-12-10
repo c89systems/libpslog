@@ -21,7 +21,7 @@ case "$(uname -s)" in
     Linux)
         readelf_bin=$(cache_value CMAKE_READELF)
         [ -x "$readelf_bin" ] || die "missing configured readelf: $readelf_bin"
-        dependencies=$("$readelf_bin" -d "$core_so")
+        dependencies=$(LC_ALL=C "$readelf_bin" -d "$core_so")
         dependency_pattern='Shared library: \[libpslog\.so(\.[0-9]+)*\]'
         exports=$("$nm_bin" -D --defined-only "$core_so")
         imports=$("$nm_bin" -D --undefined-only "$core_so")

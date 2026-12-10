@@ -53,7 +53,7 @@ function(pslog_local_runtime_flags output)
     if(NOT contained EQUAL 0)
         message(FATAL_ERROR "Bootlin interpreter escapes the selected sysroot: ${loader}")
     endif()
-    execute_process(COMMAND "${CMAKE_READELF}" -h "${loader}"
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env LC_ALL=C "${CMAKE_READELF}" -h "${loader}"
         RESULT_VARIABLE result OUTPUT_VARIABLE header ERROR_VARIABLE error)
     if(target_arch STREQUAL "x86_64")
         set(machine "Advanced Micro Devices X86-64")

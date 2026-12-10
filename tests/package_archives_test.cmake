@@ -48,7 +48,7 @@ function(assert_consumer_runtime binary)
     if(NOT PSLOG_NATIVE_EXECUTION OR NOT PSLOG_BOOTLIN_INTERPRETER)
         return()
     endif()
-    execute_process(COMMAND "${PSLOG_READELF}" -l -d "${binary}"
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env LC_ALL=C "${PSLOG_READELF}" -l -d "${binary}"
         OUTPUT_VARIABLE metadata COMMAND_ERROR_IS_FATAL ANY)
     string(REGEX MATCH "Requesting program interpreter: ([^]]+)" match "${metadata}")
     if(NOT CMAKE_MATCH_1 STREQUAL PSLOG_BOOTLIN_INTERPRETER OR NOT metadata MATCHES "\\(RPATH\\)")
@@ -143,7 +143,7 @@ function(assert_archive_layout archive_path)
         if(NOT PSLOG_SHARED_SONAME STREQUAL "libpslog.so.${PSLOG_ABI_VERSION}")
             message(FATAL_ERROR "SDK archive has unexpected ELF ABI filename: ${PSLOG_SHARED_SONAME}")
         endif()
-        execute_process(COMMAND "${PSLOG_READELF}" -h "${shared_lib}" "${static_lib}"
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E env LC_ALL=C "${PSLOG_READELF}" -h "${shared_lib}" "${static_lib}"
             OUTPUT_VARIABLE headers COMMAND_ERROR_IS_FATAL ANY)
         string(REGEX MATCHALL "Machine:[^\n]*" machines "${headers}")
         list(TRANSFORM machines REPLACE "^Machine:[ \t]*" "")
@@ -154,14 +154,14 @@ function(assert_archive_layout archive_path)
         elseif(PSLOG_TARGET_ID MATCHES "^armhf-linux-")
             set(expected_machine "ARM")
         elseif(PSLOG_NATIVE_EXECUTION)
-            execute_process(COMMAND "${PSLOG_READELF}" -h "${PSLOG_BUILT_SHARED_LIB}"
+            execute_process(COMMAND "${CMAKE_COMMAND}" -E env LC_ALL=C "${PSLOG_READELF}" -h "${PSLOG_BUILT_SHARED_LIB}"
                 OUTPUT_VARIABLE native_header COMMAND_ERROR_IS_FATAL ANY)
             string(REGEX MATCH "Machine:[ \t]*([^\r\n]+)" native_machine "${native_header}")
             set(expected_machine "${CMAKE_MATCH_1}")
         else()
             message(FATAL_ERROR "unknown ELF target architecture: ${PSLOG_TARGET_ID}")
         endif()
-        execute_process(COMMAND "${PSLOG_READELF}" -d "${shared_lib}"
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E env LC_ALL=C "${PSLOG_READELF}" -d "${shared_lib}"
             OUTPUT_VARIABLE identity COMMAND_ERROR_IS_FATAL ANY)
         string(FIND "${identity}" "[${PSLOG_SHARED_SONAME}]" soname_offset)
     endif()
