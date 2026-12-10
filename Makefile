@@ -10,7 +10,6 @@ DEBUG_PRESET := debug
 HOST_PRESET := host
 FUZZ_PRESET := fuzz
 COVERAGE_PRESET := coverage
-RELEASE_BUILD_PRESETS = $(addsuffix -release,$(file <cmake/release-targets.txt))
 
 CROSS_RELEASE_PRESETS := \
 	aarch64-linux-gnu-release \
@@ -211,7 +210,10 @@ build-host:
 	cmake --build --preset $(HOST_PRESET)
 
 build-release:
-	@set -e; for preset in $(RELEASE_BUILD_PRESETS); do \
+	@set -e; mapfile -t targets < cmake/release-targets.txt; \
+	(($${#targets[@]})) || { printf '%s\n' 'No release targets listed in cmake/release-targets.txt' >&2; exit 1; }; \
+	for target in "$${targets[@]}"; do \
+		preset="$$target-release"; \
 		./scripts/configure_cmake.sh --preset "$$preset"; \
 		cmake --build --preset "$$preset"; \
 	done
