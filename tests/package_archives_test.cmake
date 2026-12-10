@@ -299,6 +299,10 @@ int main(void) {
         list(APPEND cmake_consumer_configure_args
             -DCMAKE_TOOLCHAIN_FILE=${PSLOG_TOOLCHAIN_FILE})
     endif()
+    if(PSLOG_LIFECYCLE_SCRIPTS_DIR)
+        list(APPEND cmake_consumer_configure_args
+            "-DCPKT_LIFECYCLE_SCRIPTS_DIR:PATH=${PSLOG_LIFECYCLE_SCRIPTS_DIR}")
+    endif()
     execute_process(
         COMMAND "${CMAKE_COMMAND}" -S "${cmake_consumer_root}" -B "${cmake_consumer_build}"
                 ${cmake_consumer_configure_args}
