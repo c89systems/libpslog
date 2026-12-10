@@ -27,7 +27,8 @@ native_inputs=$(cmake -E sha256sum \
     "$repo_root/bench/bench_liblogger.h" "$repo_root/bench/bench_quill.h" \
     "$repo_root/include/pslog_lua.h" "$repo_root/lua/src/pslog_lua.c")
 native_digest=$(printf '%s\n' "$native_inputs" | "$repo_root/scripts/sha256_files.sh" -)
-export CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} -DPSLOG_GOBENCH_NATIVE_INPUTS=0x${native_digest%% *}"
+cgo_cflags=$(go env CGO_CFLAGS)
+export CGO_CFLAGS="$cgo_cflags -DPSLOG_GOBENCH_NATIVE_INPUTS=0x${native_digest%% *}"
 export GOCACHE="${GOCACHE:-$repo_root/build/go-cache}"
 export GOTMPDIR="${GOTMPDIR:-$repo_root/build/go-tmp}"
 mkdir -p "$GOTMPDIR"
