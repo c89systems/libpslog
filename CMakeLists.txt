@@ -542,9 +542,10 @@ if(PSLOG_BUILD_TESTS)
     if(PSLOG_BUILD_LUA)
         add_test(NAME lua_installed_facade_test
             COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/lua/scripts/test_installed_facade.sh"
-                "${CMAKE_CURRENT_BINARY_DIR}" "${PSLOG_RESOLVED_VERSION}")
+                "${CMAKE_CURRENT_SOURCE_DIR}/build/host" "${PSLOG_RESOLVED_VERSION}")
         set_tests_properties(lua_installed_facade_test PROPERTIES
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            ENVIRONMENT "PSLOG_TEST_STACK_SOURCE=${PSLOG_TEST_STACK_SOURCE}"
             LABELS "local;lua" TIMEOUT 30)
     endif()
     add_test(NAME public_symbol_visibility_test

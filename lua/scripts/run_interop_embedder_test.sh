@@ -60,7 +60,7 @@ esac
 lua_cflags="-I${lua_include_dir}"
 lua_libs=("-L${lua_lib_dir}" -llua -lm "${lua_dynamic_loader_libs[@]}")
 elf_linker_flags=()
-stack_source=
+stack_source=${PSLOG_TEST_STACK_SOURCE:-}
 if [ "$(uname -s)" != Darwin ]; then
     mapfile -t elf_linker_flags < "$build_dir/pslog-local-link-options"
     host_compiler_override=$(sed -n 's/^PSLOG_ALLOW_HOST_COMPILER:[^=]*=//p' "${cache_file}" | tail -n 1)
@@ -68,10 +68,6 @@ if [ "$(uname -s)" != Darwin ]; then
     if ((${#elf_linker_flags[@]} == 0)) && [ "${host_compiler_override}" != ON ]; then
         printf 'lua interop embedder test: missing Bootlin ELF runtime flags in %s\n' "${cache_file}" >&2
         exit 1
-    fi
-    if grep -Fxq 'CMAKE_BUILD_TYPE:STRING=Debug' "$cache_file" &&
-        grep -Fxq 'PSLOG_TEST_LIBC_GLIBC:INTERNAL=1' "$cache_file"; then
-        stack_source="$repo_root/tests/debug_worker_stack.c"
     fi
 fi
 
