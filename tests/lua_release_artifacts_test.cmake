@@ -122,6 +122,15 @@ if(NOT sdk_extract_result EQUAL 0)
     message(FATAL_ERROR "failed to extract interop SDK: ${sdk_extract_error}")
 endif()
 
+set(sdk_build_dir "${PSLOG_ROOT}/build/host")
+file(STRINGS "${sdk_build_dir}/CMakeCache.txt" compiler_line
+    REGEX "^CMAKE_C_COMPILER:[^=]+=" LIMIT_COUNT 1)
+string(REGEX REPLACE "^[^=]+=" "" compiler "${compiler_line}")
+execute_process(COMMAND test -x "${compiler}" RESULT_VARIABLE compiler_executable)
+if(NOT IS_ABSOLUTE "${compiler}" OR IS_DIRECTORY "${compiler}" OR NOT compiler_executable STREQUAL "0")
+    message(FATAL_ERROR "Lua source rock requires an executable CMAKE_C_COMPILER from ${sdk_build_dir}/CMakeCache.txt: '${compiler}'")
+endif()
+
 if(DEFINED ENV{LUA_ROCKS} AND NOT "$ENV{LUA_ROCKS}" STREQUAL "")
     set(PSLOG_LUA_ROCKS "$ENV{LUA_ROCKS}")
 else()
@@ -133,8 +142,6 @@ execute_process(COMMAND ${rock_command} unpack "${source_rock}"
     WORKING_DIRECTORY "${rock_extract_root}/unpack" COMMAND_ERROR_IS_FATAL ANY)
 set(rock_build_dir "${rock_extract_root}/unpack/lua-pslog-${version}-1/lua-pslog-${version}")
 set(unpacked_rockspec "${rock_build_dir}/lua-pslog-${version}-1.rockspec")
-file(STRINGS "${PSLOG_ROOT}/build/host/CMakeCache.txt" compiler_line REGEX "^CMAKE_C_COMPILER:FILEPATH=")
-string(REGEX REPLACE "^[^=]+=" "" compiler "${compiler_line}")
 set(rock_tree "${extract_root}/installed-rock")
 execute_process(COMMAND ${rock_command} make --tree "${rock_tree}" "${unpacked_rockspec}"
     "CC=${compiler}" "LD=${compiler}"
@@ -149,7 +156,7 @@ execute_process(COMMAND "${PSLOG_ROOT}/lua/scripts/check_binding_boundary.sh"
 # Exercise packaged headers and facade source, rather than just archive names.
 execute_process(
     COMMAND "${PSLOG_ROOT}/lua/scripts/run_interop_embedder_test.sh"
-        "${PSLOG_ROOT}/build/host" "${version}" "${rock_tree}"
+        "${sdk_build_dir}" "${version}" "${rock_tree}"
         "${extract_root}/${sdk_name}" "${source_root}"
     WORKING_DIRECTORY "${PSLOG_ROOT}"
     RESULT_VARIABLE consumer_result
