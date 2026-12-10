@@ -1,6 +1,10 @@
 # One inventory for the release producer and the final-byte gate.
 function(pslog_release_inventory dist version entries_output checksums_output)
-    file(STRINGS "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/release-targets.txt" targets)
+    set(targets_file "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/release-targets.txt")
+    file(STRINGS "${targets_file}" targets)
+    if(NOT targets)
+        message(FATAL_ERROR "No release targets listed in ${targets_file}")
+    endif()
     set(entries "libpslog-${version}.tar.gz" "pslog-${version}.h.gz"
         "lua-pslog-${version}.tar.gz" "lua-pslog-${version}-1.rockspec"
         "lua-pslog-${version}-1.src.rock")
