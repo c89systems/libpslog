@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #endif
 
+#include <features.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
@@ -63,9 +64,7 @@ int main(int argc, char **argv) {
   char limit[32];
   pid_t child;
   int status;
-  const char *tunables = getenv("GLIBC_TUNABLES");
 
-  REQUIRE(tunables && strstr(tunables, "glibc.pthread.stack_cache_size=0"));
   REQUIRE(getrlimit(RLIMIT_STACK, &main_limit) == 0);
   snprintf(limit, sizeof limit, "%llu",
            (unsigned long long)main_limit.rlim_cur);
@@ -76,12 +75,6 @@ int main(int argc, char **argv) {
     return 0;
   }
 
-  /* A default worker after an explicitly larger worker catches cache reuse. */
-  REQUIRE(pthread_attr_init(&attributes) == 0);
-  REQUIRE(pthread_attr_setstacksize(&attributes, explicit.size) == 0);
-  REQUIRE(pthread_create(&worker, &attributes, check_worker, &explicit) == 0);
-  REQUIRE(pthread_join(worker, NULL) == 0);
-  REQUIRE(pthread_attr_destroy(&attributes) == 0);
   REQUIRE(pthread_create(&worker, NULL, check_worker, &defaults) == 0);
   REQUIRE(pthread_join(worker, NULL) == 0);
 
@@ -105,5 +98,20 @@ int main(int argc, char **argv) {
   }
   REQUIRE(waitpid(child, &status, 0) == child);
   REQUIRE(WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV);
+
+  /* Keep the larger stack out of the cache until the default and guard checks
+   * finish. glibc before 2.34 cannot disable reuse with the tunable. */
+  REQUIRE(pthread_attr_init(&attributes) == 0);
+  REQUIRE(pthread_attr_setstacksize(&attributes, explicit.size) == 0);
+  REQUIRE(pthread_create(&worker, &attributes, check_worker, &explicit) == 0);
+  REQUIRE(pthread_join(worker, NULL) == 0);
+  REQUIRE(pthread_attr_destroy(&attributes) == 0);
+  if (__GLIBC_PREREQ(2, 34)) {
+    const char *tunables = getenv("GLIBC_TUNABLES");
+    REQUIRE(tunables && strstr(tunables, "glibc.pthread.stack_cache_size=0"));
+    /* A default worker after a larger one checks that caching is disabled. */
+    REQUIRE(pthread_create(&worker, NULL, check_worker, &defaults) == 0);
+    REQUIRE(pthread_join(worker, NULL) == 0);
+  }
   return 0;
 }

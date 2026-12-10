@@ -259,6 +259,9 @@ if(NOT pslog_CONFIG STREQUAL \"${extracted_package_root}/lib/cmake/pslog/pslogCo
 endif()
 add_executable(pslog_package_consumer main.c \"${PSLOG_TEST_STACK_SOURCE}\")
 target_link_libraries(pslog_package_consumer PRIVATE pslog::pslog)
+if(NOT \"${PSLOG_TEST_STACK_SOURCE}\" STREQUAL \"\")
+    target_link_libraries(pslog_package_consumer PRIVATE Threads::Threads)
+endif()
 target_compile_options(pslog_package_consumer PRIVATE -std=c89 -Wall -Wextra -Wpedantic -Werror)
 include(\"${PSLOG_ROOT}/cmake/pslog_local_runtime.cmake\")
 pslog_configure_nonshipped_executable(pslog_package_consumer)
@@ -379,6 +382,9 @@ int main(void) {
             endif()
             # Explicitly select the archive when the SDK also includes a shared library.
             list(TRANSFORM pkg_config_compile_flags REPLACE "^-lpslog$" "${static_lib}")
+        elseif(PSLOG_TEST_STACK_SOURCE)
+            # The test-only stack constructor calls pthread functions directly.
+            list(APPEND pkg_config_compile_flags -pthread)
         endif()
         execute_process(
             COMMAND "${PSLOG_C_COMPILER}" -std=c89 -Wall -Wextra -Wpedantic -Werror -o "${pkg_consumer}"
