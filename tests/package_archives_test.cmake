@@ -121,6 +121,11 @@ function(assert_archive_layout archive_path)
     endif()
 
     set(extracted_package_root "${extract_root}/${archive_root}")
+    file(STRINGS "${extracted_package_root}/include/pslog_version.h"
+        header_version_line REGEX "^#define PSLOG_VERSION_STRING ")
+    if(NOT header_version_line STREQUAL "#define PSLOG_VERSION_STRING \"${PSLOG_VERSION}\"")
+        message(FATAL_ERROR "SDK header has wrong version string: ${archive_path}")
+    endif()
     set(shared_lib "${extracted_package_root}/lib/${PSLOG_SHARED_LIB_NAME}")
     set(static_lib "${extracted_package_root}/lib/${PSLOG_STATIC_LIB_NAME}")
     if(PSLOG_TARGET_ID STREQUAL "arm64-apple-darwin")
@@ -280,13 +285,15 @@ target_link_options(pslog_packaged_example PRIVATE \${local_link_flags})
     file(WRITE "${cmake_consumer_root}/main.c"
 "#include <pslog.h>
 
+typedef char pslog_sdk_version_matches[
+    (PSLOG_VERSION_MAJOR == ${pslog_major} &&
+     PSLOG_VERSION_MINOR == ${pslog_minor} &&
+     PSLOG_VERSION_PATCH == ${pslog_patch}) ? 1 : -1];
+
 int main(void) {
     pslog_config config;
     pslog_default_config(&config);
-    return config.mode == PSLOG_MODE_CONSOLE &&
-        PSLOG_VERSION_MAJOR == ${pslog_major} &&
-        PSLOG_VERSION_MINOR == ${pslog_minor} &&
-        PSLOG_VERSION_PATCH == ${pslog_patch} ? 0 : 1;
+    return config.mode == PSLOG_MODE_CONSOLE ? 0 : 1;
 }
 ")
 
