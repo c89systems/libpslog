@@ -1,6 +1,8 @@
-if(NOT DEFINED PSLOG_BINARY_DIR OR NOT DEFINED PSLOG_ROOT OR NOT DEFINED PSLOG_TARGET_ID)
-    message(FATAL_ERROR "PSLOG_BINARY_DIR, PSLOG_ROOT, and PSLOG_TARGET_ID are required")
-endif()
+foreach(required PSLOG_BINARY_DIR PSLOG_ROOT PSLOG_TARGET_ID PSLOG_SDK_BUILD_DIR)
+    if(NOT ${required})
+        message(FATAL_ERROR "${required} is required")
+    endif()
+endforeach()
 cmake_policy(SET CMP0007 NEW)
 
 
@@ -122,13 +124,12 @@ if(NOT sdk_extract_result EQUAL 0)
     message(FATAL_ERROR "failed to extract interop SDK: ${sdk_extract_error}")
 endif()
 
-set(sdk_build_dir "${PSLOG_ROOT}/build/host")
-file(STRINGS "${sdk_build_dir}/CMakeCache.txt" compiler_line
+file(STRINGS "${PSLOG_SDK_BUILD_DIR}/CMakeCache.txt" compiler_line
     REGEX "^CMAKE_C_COMPILER:[^=]+=" LIMIT_COUNT 1)
 string(REGEX REPLACE "^[^=]+=" "" compiler "${compiler_line}")
 execute_process(COMMAND test -x "${compiler}" RESULT_VARIABLE compiler_executable)
 if(NOT IS_ABSOLUTE "${compiler}" OR IS_DIRECTORY "${compiler}" OR NOT compiler_executable STREQUAL "0")
-    message(FATAL_ERROR "Lua source rock requires an executable CMAKE_C_COMPILER from ${sdk_build_dir}/CMakeCache.txt: '${compiler}'")
+    message(FATAL_ERROR "Lua source rock requires an executable CMAKE_C_COMPILER from ${PSLOG_SDK_BUILD_DIR}/CMakeCache.txt: '${compiler}'")
 endif()
 
 if(DEFINED ENV{LUA_ROCKS} AND NOT "$ENV{LUA_ROCKS}" STREQUAL "")
@@ -149,14 +150,20 @@ execute_process(COMMAND ${rock_command} make --tree "${rock_tree}" "${unpacked_r
     "LIBPSLOG_INCDIR=${extract_root}/${sdk_name}/include"
     "LIBPSLOG_LIBDIR=${extract_root}/${sdk_name}/lib"
     WORKING_DIRECTORY "${rock_build_dir}" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
+    "${source_root}/include/pslog_lua.h" "${rock_tree}/share/lua/5.5/pslog_lua.h"
+    RESULT_VARIABLE header_result)
+if(NOT header_result STREQUAL "0")
+    message(FATAL_ERROR "Lua source rock did not install its shipped pslog_lua.h under ${rock_tree}/share/lua/5.5")
+endif()
 execute_process(COMMAND "${PSLOG_ROOT}/lua/scripts/check_binding_boundary.sh"
-    "${rock_tree}" "${extract_root}/${sdk_name}/include/pslog.h" "${source_root}/include/pslog_lua.h"
+    "${PSLOG_SDK_BUILD_DIR}" "${rock_tree}" "${extract_root}/${sdk_name}/include/pslog.h"
     COMMAND_ERROR_IS_FATAL ANY)
 
 # Exercise packaged headers and facade source, rather than just archive names.
 execute_process(
     COMMAND "${PSLOG_ROOT}/lua/scripts/run_interop_embedder_test.sh"
-        "${sdk_build_dir}" "${version}" "${rock_tree}"
+        "${PSLOG_SDK_BUILD_DIR}" "${version}" "${rock_tree}"
         "${extract_root}/${sdk_name}" "${source_root}"
     WORKING_DIRECTORY "${PSLOG_ROOT}"
     RESULT_VARIABLE consumer_result

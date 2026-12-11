@@ -1,13 +1,14 @@
 #!/usr/bin/env sh
 set -eu
 
-tree="${1:-build/luarocks}"
+sdk_build_dir=${1:?SDK CMake build directory required}
+tree=${2:?installed rock tree required}
+public_header=${3:?SDK public header required}
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "${script_dir}/../.." && pwd)
-public_header="${2:-${repo_root}/include/pslog.h}"
-lua_public_header="${3:-${repo_root}/include/pslog_lua.h}"
+lua_public_header="${tree}/share/lua/5.5/pslog_lua.h"
 core_so="${tree}/lib/lua/5.5/pslog/core.so"
-cache="${repo_root}/build/host/CMakeCache.txt"
+cache="${sdk_build_dir}/CMakeCache.txt"
 
 die() { printf 'lua binding boundary check: %s\n' "$*" >&2; exit 1; }
 cache_value() { sed -n "s/^$1:[^=]*=//p" "$cache" | tail -n 1; }

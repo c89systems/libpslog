@@ -48,8 +48,10 @@ add_custom_command(
     VERBATIM)
 add_custom_target(stage-lua DEPENDS pslog_lua "${stage}/.staged.stamp" ${staged_files})
 
+set(release_sdk_target x86_64-linux-gnu)
 add_test(NAME lua_release_artifacts_test
     COMMAND "${CMAKE_COMMAND}" "-DPSLOG_ROOT=${pslog_root}"
-        "-DPSLOG_BINARY_DIR=${CMAKE_BINARY_DIR}" -DPSLOG_TARGET_ID=x86_64-linux-gnu
+        "-DPSLOG_BINARY_DIR=${CMAKE_BINARY_DIR}" "-DPSLOG_TARGET_ID=${release_sdk_target}"
+        "-DPSLOG_SDK_BUILD_DIR=${pslog_root}/build/${release_sdk_target}-release"
         -P "${pslog_root}/tests/lua_release_artifacts_test.cmake")
 set_tests_properties(lua_release_artifacts_test PROPERTIES TIMEOUT 120)

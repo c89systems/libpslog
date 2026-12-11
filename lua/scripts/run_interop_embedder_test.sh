@@ -10,7 +10,6 @@ sdk_prefix="${4:-${repo_root}/build/lua-sdk}"
 facade_root="${5:-${repo_root}}"
 out_dir="${repo_root}/build/lua-interop"
 test_bin="${out_dir}/pslog_lua_interop_tests"
-installed_consumer_src="${out_dir}/installed_rock_consumer.c"
 installed_consumer_bin="${out_dir}/installed_rock_consumer"
 cache_file="${build_dir}/CMakeCache.txt"
 if [ ! -f "${cache_file}" ]; then
@@ -98,28 +97,23 @@ fi
 
 run_consumer "${test_bin}"
 
-installed_header=$(find "${rock_tree}/share/lua" -name pslog_lua.h -type f | head -n 1)
-if [ -z "${installed_header}" ]; then
+lua_modules="${rock_tree}/share/lua/5.5"
+if [ ! -f "${lua_modules}/pslog_lua.h" ]; then
     printf 'lua interop embedder test: installed rock is missing pslog_lua.h\n' >&2
     exit 1
 fi
-installed_header_dir=$(dirname "${installed_header}")
-if [ "$facade_root" != "$repo_root" ]; then
-    installed_header_dir="${facade_root}/include"
-fi
-installed_core=$(find "${rock_tree}/lib/lua" -path '*/pslog/core.so' -type f | head -n 1)
-if [ -z "${installed_core}" ]; then
+installed_core="${rock_tree}/lib/lua/5.5/pslog/core.so"
+if [ ! -f "${installed_core}" ]; then
     printf 'lua interop embedder test: installed rock is missing pslog/core.so\n' >&2
     exit 1
 fi
 
 installed_consumer_src="${repo_root}/tests/lua_interop_installed_consumer.c"
-lua_modules="${rock_tree}/share/lua/5.5"
 
 # Build the facade once for an embedding consumer of the installed static SDK.
 "${cc_bin}" -std=c99 -Wall -Wextra -Werror ${cflags} \
     -D_POSIX_C_SOURCE=200809L -DPSLOG_VERSION_STRING=\"${version}\" \
-    -I"${installed_header_dir}" -I"${sdk_include_dir}" "${lua_cflags}" \
+    -I"${facade_root}/include" -I"${sdk_include_dir}" "${lua_cflags}" \
     -c "${facade_root}/lua/src/pslog_lua.c" -o "${out_dir}/facade.o"
 
 cxx_bin=$(sed -n 's/^CMAKE_CXX_COMPILER:[^=]*=//p' "${cache_file}" | tail -n 1)
@@ -146,7 +140,7 @@ for language in c89 c++; do
         language_flags="-x c++ -std=c++11 -Wpedantic"
     fi
     "${compiler}" ${language_flags} -Wall -Wextra -Werror ${cflags} \
-        -I"${installed_header_dir}" -I"${sdk_include_dir}" "${lua_cflags}" \
+        -I"${lua_modules}" -I"${sdk_include_dir}" "${lua_cflags}" \
         -c "${installed_consumer_src}" -o "${out_dir}/consumer.o"
     for linkage in shared static; do
         if [ "${linkage}" = shared ]; then
