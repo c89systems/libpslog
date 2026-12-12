@@ -26,7 +26,13 @@ if ! grep -Fxq 'status=ready' <<<"$darwin_tools"; then
     printf 'Darwin preflight toolchain is unavailable:\n%s\n' "$darwin_tools" >&2
     exit 1
 fi
-for mapping in cc:CMAKE_C_COMPILER ld:CMAKE_LINKER sysroot:CMAKE_OSX_SYSROOT otool:CPKT_OTOOL; do
+sdk=$(sed -n 's/^sysroot=//p' <<<"$darwin_tools")
+configured_sdk=$(darwin_cache_value CMAKE_OSX_SYSROOT)
+if [[ ${sdk##*/} != "${configured_sdk##*/}" || ! ${sdk%/*} -ef ${configured_sdk%/*} ]]; then
+    printf 'Darwin preflight SDK %s disagrees with configured SDK %s\n' "$sdk" "$configured_sdk" >&2
+    exit 1
+fi
+for mapping in cc:CMAKE_C_COMPILER ld:CMAKE_LINKER otool:CPKT_OTOOL; do
     field=${mapping%%:*}
     cache_key=${mapping#*:}
     configured=$(darwin_cache_value "$cache_key")
@@ -38,7 +44,8 @@ for mapping in cc:CMAKE_C_COMPILER ld:CMAKE_LINKER sysroot:CMAKE_OSX_SYSROOT oto
 done
 # The configure entry point validates this checkout-owned build directory.
 printf 'Darwin preflight resolver: %s\n' "$darwin_resolver"
-./scripts/run_timed.sh arm64-apple-darwin:smoke "$darwin_resolver" smoke arm64-apple-darwin "$darwin_build"
+./scripts/run_timed.sh arm64-apple-darwin:smoke "$darwin_resolver" smoke arm64-apple-darwin \
+    "$darwin_build" "$(darwin_cache_value CMAKE_OSX_DEPLOYMENT_TARGET)"
 
 native_build=build/x86_64-linux-gnu-release
 for target in "${targets[@]}"; do
