@@ -15,6 +15,18 @@ set(source_root "${extract_root}/libpslog-${PSLOG_VERSION}")
 set(source_build "${test_root}/build")
 set(source_package_archive_glob "${source_root}/dist/libpslog-${PSLOG_VERSION}-*.tar.gz")
 
+if(NOT "$ENV{PSLOG_VERSION_OVERRIDE}" STREQUAL "")
+    # A standalone build may regenerate after leaving the candidate environment.
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=PSLOG_VERSION_OVERRIDE
+        "${CMAKE_COMMAND}" --build "${PSLOG_BINARY_DIR}" --target rebuild_cache
+        COMMAND_ERROR_IS_FATAL ANY)
+    file(STRINGS "${PSLOG_BINARY_DIR}/generated/include/pslog_version.h"
+        candidate_version_line REGEX "^#define PSLOG_VERSION_STRING ")
+    if(NOT candidate_version_line STREQUAL "#define PSLOG_VERSION_STRING \"${PSLOG_VERSION}\"")
+        message(FATAL_ERROR "CMake regeneration changed candidate version ${PSLOG_VERSION}: ${candidate_version_line}")
+    endif()
+endif()
+
 execute_process(
     COMMAND "${CMAKE_COMMAND}" --build "${PSLOG_BINARY_DIR}" --target package-source
     RESULT_VARIABLE package_source_result

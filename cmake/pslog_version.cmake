@@ -13,4 +13,6 @@ execute_process(
 if(NOT version_result EQUAL 0)
     message(FATAL_ERROR "could not resolve libpslog version: ${version_error}")
 endif()
+set(PSLOG_VERSION_OVERRIDE "${version_override}" CACHE STRING
+    "Candidate version override (empty selects the source version)" FORCE)
 message(STATUS "libpslog release version: ${PSLOG_RESOLVED_VERSION}")
