@@ -424,7 +424,8 @@ The matrix also reconstructs the C source archive, compresses the generated
 single header, and builds and installs the Lua source rock against the extracted
 native SDK. It verifies the complete checksum inventory and scans the final bytes
 for private paths and non-relocatable runtime metadata. `make package` builds
-the host artifacts. `make package-verify` checks the host SDK in build scratch
+the host artifacts. Rebuilding artifacts in `dist/` invalidates that version's
+checksum manifest before publication. `make package-verify` checks the host SDK in build scratch
 and reconstructs the source archive.
 
 Toolchain expectations:

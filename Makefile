@@ -348,10 +348,12 @@ prerelease-hardening: prerelease fuzz-long
 print-release-version:
 	@./lua/scripts/release_version.sh
 
-release-lua-artifacts: lua-release-dist $(LUA_RELEASE_ROCKSPEC) $(LUA_RELEASE_SOURCE_TARBALL) $(LUA_RELEASE_ROCK)
+release-lua-artifacts: $(LUA_RELEASE_ROCKSPEC) $(LUA_RELEASE_SOURCE_TARBALL) $(LUA_RELEASE_ROCK)
 
 lua-release-dist:
 	@test ! -L "$(LUA_DIST_DIR)" || { printf '%s\n' 'Refusing redirected Lua release output directory.' >&2; exit 1; }
+	cmake "-DPSLOG_ROOT=$(CURDIR)" "-DPSLOG_VERSION=$(LUA_RELEASE_VERSION)" \
+		-DPSLOG_INVALIDATE_CHECKSUMS=ON -P cmake/package_checksums.cmake
 
 $(LUA_RELEASE_PACK_DIR):
 	mkdir -p "$(LUA_RELEASE_PACK_DIR)"
@@ -364,13 +366,13 @@ $(LUA_RELEASE_STAGE_DIR): FORCE $(LUA_SDK_STAMP) | $(LUA_RELEASE_PACK_DIR)
 	rm -rf "$(LUA_RELEASE_STAGE_DIR)"
 	bash "$(LUA_RELEASE_STAGE_SCRIPT)" "$(CURDIR)" "$(LUA_RELEASE_STAGE_DIR)" "$(LUA_RELEASE_VERSION)" "$(LUA_SDK_INCLUDE_DIR)/pslog_version.h"
 
-$(LUA_RELEASE_ROCKSPEC): $(LUA_RELEASE_STAGE_DIR) Makefile | $(LUA_DIST_DIR)
+$(LUA_RELEASE_ROCKSPEC): $(LUA_RELEASE_STAGE_DIR) Makefile | lua-release-dist $(LUA_DIST_DIR)
 	cd "$(LUA_RELEASE_STAGE_DIR)" && ./lua/scripts/render_release_rockspec.sh "$(LUA_RELEASE_VERSION)" "$(CURDIR)/$@"
 
 $(LUA_RELEASE_PACK_ROCKSPEC): Makefile $(LUA_RELEASE_STAGE_DIR)
 	cd "$(LUA_RELEASE_STAGE_DIR)" && ./lua/scripts/render_release_rockspec.sh "$(LUA_RELEASE_VERSION)" "../$(notdir $(LUA_RELEASE_PACK_ROCKSPEC))" "file://$(notdir $(LUA_RELEASE_SOURCE_TARBALL))" ""
 
-$(LUA_RELEASE_SOURCE_TARBALL): $(LUA_RELEASE_STAGE_DIR) cmake/pslog_archive.cmake | $(LUA_DIST_DIR)
+$(LUA_RELEASE_SOURCE_TARBALL): $(LUA_RELEASE_STAGE_DIR) cmake/pslog_archive.cmake | lua-release-dist $(LUA_DIST_DIR)
 	cmake "-DPSLOG_ROOT=$(CURDIR)" "-DPSLOG_ARCHIVE=$(CURDIR)/$@" \
 		"-DPSLOG_ARCHIVE_PARENT=$(CURDIR)/$(LUA_RELEASE_PACK_DIR)" \
 		"-DPSLOG_ARCHIVE_ENTRY=$(LUA_RELEASE_STAGE_NAME)" -P cmake/pslog_archive.cmake
