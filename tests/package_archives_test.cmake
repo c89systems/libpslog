@@ -67,6 +67,27 @@ function(assert_consumer_runtime binary)
     endforeach()
 endfunction()
 
+function(read_macos_build_version binary output)
+    execute_process(COMMAND "${PSLOG_DISCOVERED_OTOOL}" -l "${binary}"
+        OUTPUT_VARIABLE load_commands COMMAND_ERROR_IS_FATAL ANY)
+    string(REGEX MATCH "\n[ \t]+minos ([0-9.]+)" deployment_line "${load_commands}")
+    set(deployment_target "${CMAKE_MATCH_1}")
+    string(REGEX MATCH "\n[ \t]+sdk ([0-9.]+)" sdk_line "${load_commands}")
+    if(NOT deployment_line OR NOT sdk_line)
+        message(FATAL_ERROR "Missing macOS deployment target or SDK version: ${binary}")
+    endif()
+    set(${output} "${deployment_target} (SDK ${CMAKE_MATCH_1})" PARENT_SCOPE)
+endfunction()
+
+function(assert_macos_consumer_target binary)
+    if(darwin_sdk_build_version)
+        read_macos_build_version("${binary}" consumer_build_version)
+        if(NOT consumer_build_version STREQUAL darwin_sdk_build_version)
+            message(FATAL_ERROR "macOS consumer target ${consumer_build_version} differs from SDK library target ${darwin_sdk_build_version}: ${binary}")
+        endif()
+    endif()
+endfunction()
+
 function(assert_archive_layout archive_path)
     if(NOT EXISTS "${archive_path}")
         message(FATAL_ERROR "missing archive: ${archive_path}")
@@ -144,6 +165,7 @@ function(assert_archive_layout archive_path)
         execute_process(COMMAND "${PSLOG_DISCOVERED_OTOOL}" -D "${shared_lib}"
             OUTPUT_VARIABLE identity COMMAND_ERROR_IS_FATAL ANY)
         string(FIND "${identity}" "\n@rpath/${PSLOG_SHARED_SONAME}\n" soname_offset)
+        read_macos_build_version("${shared_lib}" darwin_sdk_build_version)
     elseif(PSLOG_TARGET_ID MATCHES "linux")
         if(NOT PSLOG_SHARED_SONAME STREQUAL "libpslog.so.${PSLOG_ABI_VERSION}")
             message(FATAL_ERROR "SDK archive has unexpected ELF ABI filename: ${PSLOG_SHARED_SONAME}")
@@ -310,8 +332,29 @@ int main(void) {
         list(APPEND cmake_consumer_configure_args
             "-DCPKT_LIFECYCLE_SCRIPTS_DIR:PATH=${PSLOG_LIFECYCLE_SCRIPTS_DIR}")
     endif()
+    set(consumer_environment "")
+    set(sdk_flags "")
+    if(PSLOG_OSX_SYSROOT)
+        set(osx_sysroot "${PSLOG_OSX_SYSROOT}")
+        if(NOT IS_ABSOLUTE "${osx_sysroot}" AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+            execute_process(COMMAND xcrun --sdk "${osx_sysroot}" --show-sdk-path
+                OUTPUT_VARIABLE osx_sysroot OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+        endif()
+        list(APPEND sdk_flags -isysroot "${osx_sysroot}")
+        list(APPEND cmake_consumer_configure_args "-DCMAKE_OSX_SYSROOT=${osx_sysroot}")
+    endif()
+    if(PSLOG_OSX_DEPLOYMENT_TARGET)
+        list(APPEND sdk_flags "-mmacosx-version-min=${PSLOG_OSX_DEPLOYMENT_TARGET}")
+        list(APPEND cmake_consumer_configure_args
+            "-DCMAKE_OSX_DEPLOYMENT_TARGET=${PSLOG_OSX_DEPLOYMENT_TARGET}")
+    endif()
+    if(PSLOG_TARGET_ID STREQUAL "arm64-apple-darwin" AND PSLOG_CROSSCOMPILING)
+        set(consumer_environment "${CMAKE_COMMAND}" -E env "OSXCROSS_SDKROOT=${osx_sysroot}")
+        list(APPEND cmake_consumer_configure_args
+            "-DPSLOG_MACOS_DEPLOYMENT_TARGET=${PSLOG_OSX_DEPLOYMENT_TARGET}")
+    endif()
     execute_process(
-        COMMAND "${CMAKE_COMMAND}" -S "${cmake_consumer_root}" -B "${cmake_consumer_build}"
+        COMMAND ${consumer_environment} "${CMAKE_COMMAND}" -S "${cmake_consumer_root}" -B "${cmake_consumer_build}"
                 ${cmake_consumer_configure_args}
         RESULT_VARIABLE cmake_consumer_configure_result
         OUTPUT_VARIABLE cmake_consumer_configure_stdout
@@ -337,7 +380,7 @@ int main(void) {
     endif()
 
     execute_process(
-        COMMAND "${CMAKE_COMMAND}" --build "${cmake_consumer_build}"
+        COMMAND ${consumer_environment} "${CMAKE_COMMAND}" --build "${cmake_consumer_build}"
         RESULT_VARIABLE cmake_consumer_build_result
         OUTPUT_VARIABLE cmake_consumer_build_stdout
         ERROR_VARIABLE cmake_consumer_build_stderr
@@ -353,15 +396,17 @@ int main(void) {
     if(PSLOG_TEST_STACK_ENV)
         set(runner "${CMAKE_COMMAND}" -E env "${PSLOG_TEST_STACK_ENV}")
     endif()
-    if(NOT PSLOG_CROSSCOMPILING OR PSLOG_NATIVE_EXECUTION OR runner)
-        foreach(binary pslog_package_consumer pslog_package_static pslog_packaged_example)
-            assert_consumer_runtime("${cmake_consumer_build}/${binary}")
-            execute_process(COMMAND ${runner} "${cmake_consumer_build}/${binary}" RESULT_VARIABLE run_result)
+    foreach(binary pslog_package_consumer pslog_package_static pslog_packaged_example)
+        set(consumer "${cmake_consumer_build}/${binary}")
+        assert_macos_consumer_target("${consumer}")
+        if(NOT PSLOG_CROSSCOMPILING OR PSLOG_NATIVE_EXECUTION OR runner)
+            assert_consumer_runtime("${consumer}")
+            execute_process(COMMAND ${runner} "${consumer}" RESULT_VARIABLE run_result)
             if(NOT run_result EQUAL 0)
                 message(FATAL_ERROR "Installed SDK consumer failed: ${binary}: ${run_result}")
             endif()
-        endforeach()
-    endif()
+        endif()
+    endforeach()
     separate_arguments(local_flags NATIVE_COMMAND "${PSLOG_EXE_LINKER_FLAGS}")
     list(APPEND local_flags ${PSLOG_LOCAL_LINK_OPTIONS})
     find_program(PKG_CONFIG_BIN NAMES pkg-config REQUIRED)
@@ -398,7 +443,8 @@ int main(void) {
             list(APPEND pkg_config_compile_flags -pthread)
         endif()
         execute_process(
-            COMMAND "${PSLOG_C_COMPILER}" -std=c89 -Wall -Wextra -Wpedantic -Werror -o "${pkg_consumer}"
+            COMMAND ${consumer_environment} "${PSLOG_C_COMPILER}"
+                    ${sdk_flags} -std=c89 -Wall -Wextra -Wpedantic -Werror -o "${pkg_consumer}"
                     "${cmake_consumer_root}/main.c" ${PSLOG_TEST_STACK_SOURCE} ${pkg_config_compile_flags}
                     ${local_flags} "-Wl,-rpath,${extracted_package_root}/lib"
             RESULT_VARIABLE pkg_config_compile_result
@@ -411,6 +457,7 @@ int main(void) {
                 "stdout:\n${pkg_config_compile_stdout}\n"
                 "stderr:\n${pkg_config_compile_stderr}")
         endif()
+        assert_macos_consumer_target("${pkg_consumer}")
         if(NOT PSLOG_CROSSCOMPILING OR PSLOG_NATIVE_EXECUTION OR runner)
             assert_consumer_runtime("${pkg_consumer}")
             execute_process(COMMAND ${runner} "${pkg_consumer}" RESULT_VARIABLE result)
