@@ -1,7 +1,9 @@
 name: Native macOS
 
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - '**'
 
 permissions:
   contents: read

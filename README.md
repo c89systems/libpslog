@@ -352,9 +352,10 @@ operation at a time. Build jobs default to two.
 | `make format-check` | Check formatting without editing files. |
 | `make clangd` | Check editor discovery against the Debug compilation database. |
 
-The manually dispatched **Native macOS** GitHub Actions workflow builds the
-host preset on Apple Silicon and runs `ctest --preset native-release` on
-macOS 15. The Linux release matrix cross-links Darwin consumers without
+The **Native macOS** GitHub Actions workflow runs on every branch push.
+Tag pushes skip this workflow. It builds the host preset on Apple Silicon
+and runs `ctest --preset native-release` on macOS 15.
+The Linux release matrix cross-links Darwin consumers without
 executing them.
 
 Standard debug build:
