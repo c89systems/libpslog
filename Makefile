@@ -400,7 +400,7 @@ $(LUA_SDK_STAMP): build-host
 
 # The stamp records the resolved tool used by the last successful install.
 $(LUA_ROCK_STAMP): $(LUA_ROCKSPEC) $(LUA_ROCK_SOURCES) $(LUA_STAGED_LUA_DEPS) $(LUA_SDK_STAMP) FORCE
-	@set -eu; rocks=$$(type -P -- "$(LUA_ROCKS)") || { printf 'LuaRocks executable unavailable: %s\n' "$(LUA_ROCKS)" >&2; exit 1; }; \
+	@set -eu; rocks=$$(bash lua/scripts/resolve_luarocks.sh "$(LUA_ROCKS)"); \
 	rock_installed() { \
 		[[ -f "$(LUA_ROCK_TREE)/lib/lua/5.5/pslog/core.so" && \
 		   -f "$(LUA_ROCK_TREE)/share/lua/5.5/pslog/init.lua" && \

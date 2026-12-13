@@ -132,11 +132,8 @@ if(NOT IS_ABSOLUTE "${compiler}" OR IS_DIRECTORY "${compiler}" OR NOT compiler_e
     message(FATAL_ERROR "Lua source rock requires an executable CMAKE_C_COMPILER from ${PSLOG_SDK_BUILD_DIR}/CMakeCache.txt: '${compiler}'")
 endif()
 
-if(DEFINED ENV{LUA_ROCKS} AND NOT "$ENV{LUA_ROCKS}" STREQUAL "")
-    set(PSLOG_LUA_ROCKS "$ENV{LUA_ROCKS}")
-else()
-    find_program(PSLOG_LUA_ROCKS NAMES luarocks REQUIRED)
-endif()
+execute_process(COMMAND bash "${PSLOG_ROOT}/lua/scripts/resolve_luarocks.sh" "$ENV{LUA_ROCKS}"
+    OUTPUT_VARIABLE PSLOG_LUA_ROCKS OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
 file(MAKE_DIRECTORY "${rock_extract_root}/unpack")
 set(rock_command "${CMAKE_COMMAND}" -E env "TMPDIR=${extract_root}" "${PSLOG_LUA_ROCKS}")
 execute_process(COMMAND ${rock_command} unpack "${source_rock}"

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-rocks=$1
 rockspec=$2
 archive=$3
 rock=$4
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+rocks=$(bash "$repo_root/lua/scripts/resolve_luarocks.sh" "$1")
 if [[ -L "${rock%/*}" || -L "$rock" || -d "$rock" ]]; then
     printf 'refusing redirected source-rock output: %s\n' "$rock" >&2
     exit 1
