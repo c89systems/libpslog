@@ -24,7 +24,7 @@
 
 ## Release Targets
 
-First-release binary support is:
+The release matrix follows [the target inventory](cmake/release-targets.txt). It ships one SDK for each of these targets.
 
 - `x86_64-linux-gnu`
 - `x86_64-linux-musl`
@@ -46,11 +46,13 @@ SDK and verifies its Mach-O artifacts and downstream links on the Linux host.
 
 Public symbols use the `pslog_` prefix. Preferred usage is through instance methods on `pslog_logger`.
 
-Core structured path:
+The snippets below show function bodies or fragments. Include `pslog.h`
+before defining the functions. Check constructor and derivation results
+for `NULL` before using them.
+
+### Core structured logging
 
 ```c
-#include "pslog.h"
-
 pslog_config config;
 pslog_logger *log;
 pslog_field fields[2];
@@ -79,19 +81,20 @@ are borrowed until the logging call returns; `with()` copies attached fields
 into the child logger.
 
 ```c
-const char message[] = {'r', 'e', 'a', 'd', 'y'};
-const char key[] = {'i', 'd'};
-const char value[] = {'a', '\0', 'b'};
-pslog_field field = pslog_str_view(
-    (pslog_string_view){key, sizeof(key)},
-    (pslog_string_view){value, sizeof(value)});
+static const char message[] = {'r', 'e', 'a', 'd', 'y'};
+static const char key[] = {'i', 'd'};
+static const char value[] = {'a', '\0', 'b'};
+static const pslog_string_view msg = {message, sizeof(message)};
+static const pslog_string_view name = {key, sizeof(key)};
+static const pslog_string_view data = {value, sizeof(value)};
+pslog_field field = pslog_str_view(name, data);
 
-log->info_view(log, (pslog_string_view){message, sizeof(message)}, &field, 1u);
-/* Equivalent free-function call: */
-pslog_info_view(log, (pslog_string_view){message, sizeof(message)}, &field, 1u);
+log->info_view(log, msg, &field, 1u);
+/* Equivalent free-function call */
+pslog_info_view(log, msg, &field, 1u);
 ```
 
-Embedded NUL bytes are escaped as `\\u0000` in JSON and `\\x00` in console
+Embedded NUL bytes are escaped as `\u0000` in JSON and `\x00` in console
 output. Existing C-string calls remain available. `kvfmt` and its `%s`
 arguments continue to use NUL-terminated C strings.
 
@@ -182,27 +185,29 @@ The main example is [examples/example.c](examples/example.c). It demonstrates:
 - palette iteration
 - adaptive color behavior
 
-Build it in normal library mode:
+Run both the library and single-header examples from the checkout root with
+the configured host toolchain.
 
 ```sh
-./scripts/configure_cmake.sh --preset host
-cmake --build --preset host
-cd examples
-mapfile -t link_options < ../build/host/pslog-local-link-options
-"$(sed -n 's/^CMAKE_C_COMPILER:[^=]*=//p' ../build/host/CMakeCache.txt)" -I../build/host/generated/include -I../include \
-  -o example example.c ../build/host/libpslog.a -pthread \
-  "${link_options[@]}"
-./example
+make build-host
+ctest --preset host -R '^example_integration_test$' --no-tests=error
 ```
+
+See the [example build instructions](examples/README.md) to compile and run
+either variant yourself.
 
 For an extracted binary SDK, point pkg-config at that SDK and use the compiler
-selected for the matching target rather than an ambient host compiler:
+selected for that target. For a released SDK, compile the bundled example with
 
 ```sh
-sdk=/path/to/libpslog-<version>-<target>
+sdk="/path/to/libpslog-<version>-<target>"
+: "${CC:?Set CC to the matching compiler path}"
 export PKG_CONFIG_PATH="$sdk/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-"$CC" $(pkg-config --cflags pslog) -o example example.c $(pkg-config --libs pslog)
+"$CC" $(pkg-config --cflags 'pslog >= 0.1.0') -o example \
+  "$sdk/share/doc/libpslog/example.c" $(pkg-config --libs 'pslog >= 0.1.0')
 ```
+
+For an existing CMake target named `example`, use
 
 ```cmake
 set(CMAKE_PREFIX_PATH "/path/to/libpslog-<version>-<target>")
@@ -215,25 +220,20 @@ when a static link is preferred.
 
 For versioned CMake discovery, request the oldest SDK your source needs.
 Released SDKs support requests from `0.1.0` through their own version, across
-major and minor releases. The shared library uses ABI version 0.
+major and minor releases. There is no major-version cap. The shared library
+uses ABI version 0. For a development SDK at `0.0.0`, use an unversioned
+lookup or build a candidate with an explicit version before testing the floor.
+The [SDK guide](cmake/README.sdk.md) ships as `share/doc/libpslog/README.md`.
 
 After a normal build, `cmake --install build/host --prefix /path/to/sdk`
 installs the public libraries, headers, CMake/pkg-config metadata and notices.
 Target archives stage through those same install rules.
 
-Build the same example in single-header mode:
+For the generated header alone, run `make build-host` followed by
+`cmake --build build/host --target single-header`.
 
-```sh
-./scripts/configure_cmake.sh --preset host
-cmake --build build/host --target single-header
-cd examples
-mapfile -t link_options < ../build/host/pslog-local-link-options
-"$(sed -n 's/^CMAKE_C_COMPILER:[^=]*=//p' ../build/host/CMakeCache.txt)" -DPSLOG_EXAMPLE_SINGLE_HEADER=1 \
-  -I../build/host/generated/include \
-  -o example example.c -pthread \
-  "${link_options[@]}"
-./example
-```
+Define `PSLOG_IMPLEMENTATION` before including the header in exactly one C
+translation unit. Include it normally in other translation units.
 
 The release single-header artifact is written to `dist/pslog-<version>.h.gz`.
 The uncompressed generated header remains in the build tree at
@@ -332,27 +332,30 @@ produce identical bytes across input mtimes, umask and timezone changes.
 
 The core and single-header suites use default worker-thread stacks, including
 musl's smaller worker stack. Large capture fixtures use test-owned heap storage.
-Native Bootlin glibc Debug tests set a 128 KiB worker default in the test
-applications, with glibc's stack cache disabled. The regression checks nested
+Native Linux glibc Debug tests set a 128 KiB worker default in the test
+applications, including with the developer compiler override. CTest requests
+that glibc disable its stack cache on versions supporting that tunable. The regression checks nested
 and re-executed workers, explicitly sized stacks, and guard-page faults.
 
-If you want a simple frontend instead of typing the CMake commands directly, use the repository `Makefile`:
+Run Make from the checkout root with Bash 4.4 or newer on `PATH`, CMake
+3.21 or newer, and Ninja. Use `make help` for the target list. Run one
+operation at a time. Build jobs default to two.
 
-```sh
-make build
-make test
-make test-all
-make fuzz
-make benchmarks-c
-make benchmarks-gobencher
-make benchmarks-all
-make lua-test
-make prerelease
-make prerelease-hardening
-make release
-```
+| Command | Scope |
+| --- | --- |
+| `make test` | Build and test the native Debug preset. |
+| `make test-host` | Build and test the optimized host preset. |
+| `make lua-test` | Install the local rock and test native interop and the installed Lua facade. |
+| `make cross-test` | Build and test the four ARM Linux presets under QEMU. |
+| `make test-all` | Run Debug, Valgrind, fuzz smoke, ARM Linux tests and the performance gate. Run `make lua-test` separately for the Lua CTest suite. |
+| `make coverage` | Build coverage prerequisites, run CTest and generate the report. |
+| `make format-check` | Check formatting without editing files. |
+| `make clangd` | Check editor discovery against the Debug compilation database. |
 
-Run `make help` for the full target list.
+The manually dispatched **Native macOS** GitHub Actions workflow builds the
+host preset on Apple Silicon and runs `ctest --preset native-release` on
+macOS 15. The Linux release matrix cross-links Darwin consumers without
+executing them.
 
 Standard debug build:
 
@@ -376,23 +379,41 @@ make fuzz
 
 ## Release Matrix
 
-One-command incremental rehearsal for the full shipped matrix:
+Run the release workflows from a clean, committed Linux checkout. Source
+archives use Git `HEAD` and reject uncommitted changes. The Lua source
+package also reads its manifest and files from `HEAD`.
+
+| Command | Scope |
+| --- | --- |
+| `make build-release` | Build every release preset in the inventory. |
+| `make release-matrix` | Incrementally build, package and verify all SDKs, source distributions, the single header and Lua artifacts. Generate checksums and verify privacy. |
+| `make prerelease` | Run formatting checks, Debug tests, Valgrind, fuzz smoke, Lua tests, the performance gate and the release matrix. |
+| `make prerelease-hardening` | Run prerelease followed by the long AFL++ fuzz tier. |
+| `make release` | Verify final release identity, clean generated state and run the same pipeline as prerelease. |
+
+Run coverage separately with `make coverage`. The performance gate needs a
+registered [host baseline](performance-logs/README.md). Release workflows
+reject the developer compiler override.
+
+Before cleanup, `make release` requires a clean worktree on the resolved
+default branch, a verified commit signature, exactly one lightweight
+`vX.Y.Z` tag at or above `v0.1.0` on `HEAD`, and no candidate override.
+Run `make lifecycle-version-contract` to check final release identity and
+Make/CMake version agreement without cleaning, tagging or building.
+
+To rehearse a specific version, use three numeric components without leading
+zeros, prerelease suffixes or build metadata. Keep the same override across
+all steps of that rehearsal.
 
 ```sh
-make release-matrix
+PSLOG_VERSION_OVERRIDE=1.2.3 make print-release-version
+PSLOG_VERSION_OVERRIDE=1.2.3 make prerelease
 ```
 
-`make prerelease` runs the shared deterministic proof graph without cleaning
-generated state first. `make release` cleans first and then runs that exact
-same proof graph; it is the final local release gate. Before cleaning, it
-requires a clean committed worktree on the resolved default branch, a verified
-commit signature, exactly one lightweight `vX.Y.Z` tag at or above `v0.1.0`
-on `HEAD`, and no candidate-version or developer-compiler override.
 Version `0.0.0` is reserved for development builds and rehearsals.
-The gate then verifies Make/CMake
-version agreement without creating tags or generated state. Rehearse a
-committed development candidate with `make prerelease`. Untagged candidates
-resolve to `0.0.0` unless `PSLOG_VERSION_OVERRIDE` selects an `X.Y.Z` candidate.
+Other versions below `0.1.0` are rejected. An untagged checkout defaults to
+`0.0.0` unless `PSLOG_VERSION_OVERRIDE` selects a candidate.
+
 Make applies that selection to every configure, including when a previous raw
 CMake invocation cached a different override.
 Direct CMake configuration uses the environment to initialize the cache.
@@ -401,13 +422,11 @@ An explicit `-DPSLOG_VERSION_OVERRIDE=X.Y.Z` takes precedence. Pass
 Extracted source takes its version from its own `VERSION` and `RELEASE_MANIFEST`.
 Use `make clean-dist` to clear stale release files before a rehearsal that
 changes versions. Release preparation reuses the configured tool caches.
-The release pipeline checks formatting without modifying signed source. Cross
-tests belong to the release matrix, and coverage-report owns its CTest run;
-neither is repeated by its enclosing recipe.
-Cross/release test presets select target runtime, package, symbol and example
-proof.
-`make prerelease-hardening` adds the explicit long AFL++ fuzz tier to that
-proof graph. `make release` writes a tab-separated phase timing report to
+
+The release matrix owns cross-target testing. Its presets select runtime,
+package, symbol and example checks as supported by each target.
+
+`make release` writes a tab-separated phase timing report to
 `build/release-timings.tsv`; it records the clean and local pipeline and the
 matrix's configure, build, archive, runtime, source, Lua and final-byte phases.
 
@@ -427,23 +446,28 @@ The matrix also reconstructs the C source archive, compresses the generated
 single header, and builds and installs the Lua source rock against the extracted
 native SDK. It verifies the complete checksum inventory and scans the final bytes
 for private paths and non-relocatable runtime metadata. `make package` builds
-the host artifacts. Rebuilding artifacts in `dist/` invalidates that version's
+the host SDK, source archive, single header and Lua artifacts in the same
+`dist/` directory. Run the matrix again after host packaging to restore the
+release SDKs. Rebuilding artifacts in `dist/` invalidates that version's
 checksum manifest before publication. Once all producers have finished, run
-`make package-checksums` as a separate step. The release matrix does this automatically.
+`make package-checksums` as a separate step. This requires all seven SDKs and five other artifacts for exactly one version.
+Extra files fail the inventory check. The matrix performs this step automatically.
+Use `make verify-release-privacy` to recheck the existing manifest and files
+with the release build directories available.
 `make package-verify` checks the host SDK in build scratch
 and reconstructs the source archive.
 
 Toolchain expectations:
 
-- The outer `scripts/configure_cmake.sh` entrypoint prepares the checksum-pinned Bootlin stable-2026.08-1 collection through `scripts/cpkt-toolchains.sh`. CMake toolchain files and compiler probes only discover prepared tools; raw CMake invocation requires prior preparation. `CPKT_LIFECYCLE_SCRIPTS_DIR` selects the helper collection and propagates into compiler probes; its default is the vendored `scripts/` directory. The published Bootlin compilers require an x86-64 Linux host. `PSLOG_ALLOW_HOST_COMPILER=1` remains an explicit developer-only escape hatch for host-target presets; it leaves compiler selection to CMake and disables the private Bootlin runtime. Final `make release` forbids this override. Explicit cross/release target presets retain their selected toolchains. On macOS, local development uses Apple tools while the Darwin release preset uses its configured osxcross collection.
+- The outer `scripts/configure_cmake.sh` entrypoint prepares the checksum-pinned Bootlin stable-2026.08-1 collection through `scripts/cpkt-toolchains.sh`. CMake toolchain files and compiler probes only discover prepared tools; raw CMake invocation requires prior preparation. The CMake cache variable `CPKT_LIFECYCLE_SCRIPTS_DIR` selects the resolver for toolchain discovery, compiler probes and SDK consumer checks. It defaults to the vendored `scripts/` directory. The outer configure script always prepares tools through the vendored resolver. The published Bootlin compilers require an x86-64 Linux host. `PSLOG_ALLOW_HOST_COMPILER=1` remains an explicit developer-only escape hatch for host-target presets; it leaves compiler selection to CMake and disables the private Bootlin runtime. Final `make release` forbids this override. Explicit cross/release target presets retain their selected toolchains. On macOS, local development uses Apple tools while the Darwin release preset uses its configured osxcross collection.
 - The override applies to its complete host workflow, including CTest, package-consumer verification, Go and Lua consumers, and coverage. Invoke it for each command, for example `PSLOG_ALLOW_HOST_COMPILER=1 make test` or `PSLOG_ALLOW_HOST_COMPILER=1 make coverage`. Coverage resolves `gcov` from the selected host compiler.
 - Unless `PSLOG_ALLOW_HOST_COMPILER=1` is active, every non-shipped native Linux executable pins the selected Bootlin ELF interpreter and a private DT_RPATH at link time, so CTest, Valgrind, examples, benchmarks, fuzzing, and generated local consumers run directly with the selected runtime. Native memory checking still uses host Valgrind against a focused Bootlin-built facade test; native x86_64 fuzzing uses the cached AFL++ GCC-plugin wrapper from `scripts/cpkt-aflpp.sh`, which delegates to the same Bootlin collection. Cross-target tests continue to use QEMU with their matching sysroot.
 - `clang-format` and `clangd` are host development tools only. Run `make build` to prepare native dependencies, generated headers and `build/debug/compile_commands.json`. `.clangd` discovers that database and retains each owning target's language, defines and includes. `make clangd` checks a public consumer, public header and implementation through ordinary discovery, without database/driver overrides. Its check mode limits optional refactoring actions to macro expansion so missing editor-index definitions do not mask parser results. Public declarations use Doxygen comments for hover documentation. clangd is not a compiler, ABI verifier or release dependency. `make format-check` validates all owned C/C++ sources, including the Lua binding, without editing them.
 - Release privacy verification inspects every ELF payload by magic, including extensionless files and nested archives. It rejects private interpreters, bundled libc loaders, absolute dependency paths, and every non-relative runtime search-path entry; missing inspection tools fail the gate. Local runtime flags never enter installed SDK metadata.
-- The shared toolchain cache is `${CPKT_TOOLCHAIN_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/cpkt/toolchains}`. Its Bootlin and AFL++ provisioners serialize each collection with a bounded `CPKT_TOOLCHAIN_LOCK_TIMEOUT` (600 seconds by default). External dependency archives use `${CPKT_DEPENDENCY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/cpkt/deps}`. Both survive `make clean`; disposable extracted dependency source state is kept under the active CMake build tree. The lifecycle helpers in `scripts/` are vendored from `pkt-systems-cmake-lifecycle`; keep its five companion helpers together when updating. Discovery and environment queries never provision tools; the outer configure entrypoint prepares them explicitly. Host Bash 4.4 or newer is required. Existing build caches are reconfigured when the selected compiler changes.
+- The shared toolchain cache is `${CPKT_TOOLCHAIN_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/cpkt/toolchains}`. Its Bootlin and AFL++ provisioners serialize each collection with a bounded `CPKT_TOOLCHAIN_LOCK_TIMEOUT` (600 seconds by default). External dependency archives use `${CPKT_DEPENDENCY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/cpkt/deps}`. Both survive `make clean`; disposable extracted dependency source state is kept under the active CMake build tree. The lifecycle helpers in `scripts/` are vendored from `pkt-systems-cmake-lifecycle`; keep the toolchain, AFL++, AFL runtime, archive cache and Bash prerequisite helpers together when updating. Discovery and environment queries never provision tools; the outer configure entrypoint prepares them explicitly. Host Bash 4.4 or newer is required. Existing build caches are reconfigured when the selected compiler changes.
 - Cross test execution requires `qemu-aarch64` and `qemu-arm`; each uses the matching Bootlin sysroot.
 - `arm64-apple-darwin` expects osxcross under `OSXCROSS_ROOT` or `$HOME/.local/cross/osxcross`. It selects the newest complete Darwin 25.x prefix (including minor versions such as `25.4`); set `CPKT_OSXCROSS_HOST` to pin an exact installed prefix.
-- Darwin readiness requires a local macOS SDK and the pinned Linux-host MIG helper. Set `OSXCROSS_SDKROOT` to an absolute, versioned SDK path to override the compiler wrapper's default. An invalid override stops discovery. The release matrix compiles, links, and inspects an arm64 Mach-O executable before packaging any SDK. `scripts/cpkt-toolchains.sh ensure arm64-apple-darwin` prepares MIG with Bootlin. Cold preparation requires host `bison` and `flex`.
+- Darwin readiness requires a local macOS SDK and the pinned Linux-host MIG helper. Set `OSXCROSS_SDKROOT` to an absolute, versioned SDK path to override the compiler wrapper's default. An invalid override stops discovery. The release matrix compiles, links, and inspects an arm64 Mach-O executable before packaging any SDK. `scripts/cpkt-toolchains.sh ensure arm64-apple-darwin` prepares MIG with Bootlin. Cold preparation requires host `bison` and `flex`. The Darwin preset defaults to macOS 15.0. Set the CMake cache variable `PSLOG_MACOS_DEPLOYMENT_TARGET` to change it. The preflight, examples and SDK consumers use the selected sysroot and deployment target.
 - Run one lifecycle operation per checkout. CMake builds default to two jobs in the Make entrypoints. Set `CMAKE_BUILD_PARALLEL_LEVEL` for the workstation. Cancel the whole job through its terminal or runner.
 
 Single-target examples:
@@ -537,4 +561,4 @@ log->destroy(log);
 - Normal emission stays allocation-free on the hot path for ordinary line sizes.
 - Long lines are streamed in chunks instead of truncated.
 - Trusted strings are explicit. Untrusted strings are escaped normally.
-- The runtime `.so` and static `.a` packages both ship the public header.
+- Each SDK includes public headers and both static and shared libraries (`.so` on Linux, `.dylib` on macOS).

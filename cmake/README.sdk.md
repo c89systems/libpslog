@@ -1,14 +1,38 @@
 # libpslog C SDK
 
-The SDK provides static and shared C89 libraries for the target in the archive
-name. See the [public API](../../../include/pslog.h) and the [C example](example.c).
+Use a compiler and runtime matching the target in the archive name. The SDK
+includes the [public C89 API](../../../include/pslog.h), [example](example.c),
+[MIT license](LICENSE), static library and shared library. Keep the directory
+layout intact when relocating the SDK.
 
-Add the extracted SDK to `CMAKE_PREFIX_PATH` and use the shared library with
-`find_package(pslog 0.1.0 CONFIG REQUIRED)` and `target_link_libraries(app PRIVATE
-pslog::pslog)`. Use `pslog::pslog_static` for static linking.
+## CMake
 
-Released SDKs satisfy CMake version requests from `0.1.0` through the installed
-version. The shared library uses ABI version 0.
+Pass the extracted SDK root to CMake with `-DCMAKE_PREFIX_PATH=/path/to/sdk`.
+For an existing executable target named `app`, use
 
-For pkg-config, add the SDK's `lib/pkgconfig` directory to `PKG_CONFIG_PATH` and
-use `pkg-config --cflags --libs 'pslog >= 0.1.0'`. The [MIT license](LICENSE) is included.
+```cmake
+find_package(pslog 0.1.0 CONFIG REQUIRED)
+target_link_libraries(app PRIVATE pslog::pslog)
+```
+
+`pslog::pslog` selects `pslog::pslog_shared`. Use `pslog::pslog_static` for the
+static archive with its thread dependency.
+
+## pkg-config
+
+Add the SDK's `lib/pkgconfig` directory to `PKG_CONFIG_PATH`. Query the
+compiler and linker flags with `pkg-config --cflags --libs 'pslog >= 0.1.0'`.
+For a shared build, make the SDK's `lib` directory available to the target
+runtime loader.
+
+## Versions
+
+Request the oldest SDK your application needs. Released SDKs accept CMake
+minimum versions from `0.1.0` through the installed version, across minor and
+major releases. The pkg-config expression above sets the same minimum without
+an upper bound. For a local `0.0.0` development build use
+`find_package(pslog CONFIG REQUIRED)` or `pkg-config --cflags --libs pslog`.
+
+Including `pslog.h` provides `PSLOG_VERSION_MAJOR`, `PSLOG_VERSION_MINOR`,
+`PSLOG_VERSION_PATCH` and `PSLOG_VERSION_STRING`. The shared library ABI
+version is independently set to 0.

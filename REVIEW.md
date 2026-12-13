@@ -1,5 +1,14 @@
 # libpslog Review Tracker
 
+## Current verification entry points
+
+See the [build and test guide](README.md#build-and-test) and
+[release matrix](README.md#release-matrix) for the current commands.
+The dated entries below record earlier implementations. In particular,
+the matrix now builds each SDK before CTest checks the published archive,
+including Darwin. Single-header publication precedes a separate checksum
+step. The final privacy check verifies the complete inventory in `dist/`.
+
 ## Lifecycle alignment sweep — 2026-11-03
 
 The prerelease privacy failure came from the simulated HOME directory name in
@@ -287,7 +296,7 @@ new review pass begins, the reviewer may mark any unchecked item as
     library tests.
 - [x] Binary/source package archive generation
   - Scope: `cmake/package_archive.cmake`, `package_checksums.cmake`,
-    `package_clean_dist.cmake`, package metadata, pkg-config/CMake consumer
+    `pslog_release_inventory.cmake`, package metadata, pkg-config/CMake consumer
     files, library names/sonames, stripping behavior, archive layout, and
     checksum output.
 - [x] Release privacy and distribution hygiene

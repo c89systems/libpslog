@@ -22,32 +22,32 @@ The primary `*C` comparison path crosses the cgo boundary once per benchmark cas
 
 ## Prerequisite
 
-The root Make targets prepare every required native, Lua, and generated input:
+Use Go 1.25 or newer with cgo and a host LuaRocks installation. Run these
+Make targets from the repository root to prepare the native libraries, local
+rock and generated inputs.
 
 ```sh
 make gobencher-tests
 # or: make benchmarks-gobencher
 ```
 
-The cgo bridge links against the repo-local installed SDK at
-`../build/lua-sdk/lib/libpslog.a` and uses its public headers from
-`../build/lua-sdk/include`.
-The embedded-Lua compare path loads the shipped rock from `../build/luarocks`.
-Do not invoke raw Go commands until one of those root targets has prepared the
-selected compiler and generated benchmark inputs.
+The C comparisons link `build/host/libpslog.a` and use the checkout's
+public headers with the host build's generated version header. The embedded
+Lua comparison uses the installed C SDK in `build/lua-sdk`, the pinned Lua
+runtime in `build/lua-host` and the local rock in `build/luarocks`.
 
 ## Useful Commands
 
 ```sh
 make gobencher-tests
 make benchmarks-gobencher
-make -C .. elevatorpitch
-make -C .. elevatorpitch ELEVATORPITCH_ARGS='-duration=3s -interval=100ms -limit=512'
-make -C .. elevatorpitch ELEVATORPITCH_ARGS='-include-quill'
+make elevatorpitch
+make elevatorpitch ELEVATORPITCH_ARGS='-duration=3s -interval=100ms -limit=512'
+make elevatorpitch ELEVATORPITCH_ARGS='-include-quill'
 ```
 
 From the repository root, `make bench-freeze-baseline` intentionally captures
-the current host’s C and Lua performance baselines, including this compare suite.
+the current host’s C and Lua performance baselines, after the Go and host tests pass. Go-relative timings are informational.
 
 To compare against the automatically selected host baseline, run from the
 repository root:
@@ -56,7 +56,12 @@ repository root:
 make perf-gate
 ```
 
-That script uses a fresh temporary `GOCACHE` so stale cgo objects do not make the C compare path look broken or artificially slow after header or ABI changes.
+The Make targets use `scripts/local-go.sh` to select the host compilers and
+runtime. The wrapper reuses `build/go-cache` and `build/go-tmp` by default,
+honoring `GOCACHE` and `GOTMPDIR` overrides. It adds a digest of native
+libraries, headers and binding sources to the effective `CGO_CFLAGS`.
+`make gobencher-tests` passes `-count=1` so tests run again even when Go can
+reuse compiled objects.
 
 The committed source of truth for the production benchmark dataset lives in
 `../bench/bench_production_dataset.c`. The Go-side
@@ -77,7 +82,7 @@ elevatorpitch behavior.
 - `*Cffi`: Go calling into `libpslog` once per log call, so cgo boundary cost is included.
 - `*Cprepared`: Go calling prepared native C field data once per log call.
 - `*Craw`: one cgo call per benchmark case, with the hot loop and dynamic field rebuilding done inside C.
-- `jsonLua`: embedded Lua 5.5 loading the shipped `pslog` rock from
+- `jsonLua`: embedded Lua 5.5 loading the locally installed `pslog` rock from
   `build/luarocks`, using the JSON logger with a callback sink inside the Lua
   VM.
 - `jsonLiblogger`: optional JSON-only compare against `briandowns/liblogger`, available automatically when the benchmark helper library was built with `-DPSLOG_BENCHMARK_WITH_LIBLOGGER=ON`.

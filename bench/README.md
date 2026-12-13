@@ -16,7 +16,13 @@ fingerprint after host CTest and the gobencher tests pass. It uses the
 same workloads and settings as the gate. Existing baselines change only through
 this explicit action; a normal gate never creates or updates them.
 Both commands require the host build's optional liblogger and Quill comparisons
-to be disabled.
+to be disabled. These options persist in the host cache. After an optional
+comparison, restore the standard settings before running either command.
+
+```sh
+./scripts/configure_cmake.sh --preset host -- \
+  -DPSLOG_BENCHMARK_WITH_LIBLOGGER=OFF -DPSLOG_BENCHMARK_WITH_QUILL=OFF
+```
 
 For a hard fail-fast performance regression gate:
 
@@ -33,13 +39,15 @@ uses the host runtime.
 The gate automatically selects a baseline under `performance-logs/baselines/`.
 It first matches a detailed host fingerprint, then a `uname -n` hash. Missing,
 incomplete, or ambiguous matches fail with an actionable error. It prints the
-selected baseline hash and match type before building or measuring. See the
+selected baseline hash and match type before measuring, after Make prepares the host inputs and runs Go tests. See the
 [identity format](../performance-logs/README.md) for registering aliases.
 
 After running the gobencher tests against the host build and local Lua rock,
 it checks C `pslog_bench` rows and embedded Lua JSON/table-form rows against
 that host's pair. The C gate records the fastest row from five pinned samples by default;
-set `PSLOG_PERF_C_SAMPLES` to change that count.
+set `PSLOG_PERF_C_SAMPLES` to change that count. Each sample defaults to
+200,000 iterations per workload (`PSLOG_PERF_C_ITERS`). The Go benchmark
+runner uses `PSLOG_PERF_GO_BENCHTIME`, which defaults to `200ms`.
 
 By default, pure C and Lua rows may be up to `50%` slower than the checked-in
 baselines. Override those limits with `PSLOG_PERF_C_TOLERANCE` and
@@ -118,7 +126,7 @@ The compare naming used in `gobencher` is:
 - `*Cffi`: Go calling the C logger once per log call
 - `*Cprepared`: Go calling prebuilt native C field data once per log call
 - `*Craw`: one cgo call per benchmark case, with dynamic field rebuilding done inside C
-- `jsonLua`: embedded Lua 5.5 loading the shipped `pslog` rock from `build/luarocks`, limited to the JSON logger path
+- `jsonLua`: embedded Lua 5.5 loading the locally installed `pslog` rock from `build/luarocks`, limited to the JSON logger path
 
 The host-affine C sample selection avoids transient scheduler or frequency
 slowdowns becoming false regressions while preserving the real performance

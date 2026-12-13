@@ -10,6 +10,11 @@ The rock package is named `lua-pslog`, while Lua code loads it as:
 local pslog = require("pslog")
 ```
 
+The rock requires Lua 5.5 (`>= 5.5, < 5.6`) and the public libpslog SDK for
+the target. The native module links the shared libpslog library. Make sure
+the runtime loader can find it. The standalone source rock includes binding
+sources and depends on a separately installed SDK.
+
 The goal of the binding is not to copy the C API literally. It is to preserve
 the same logging product while presenting it in a form that feels natural in
 Lua:
@@ -403,7 +408,8 @@ The module also exposes a small set of helpers:
 
 The rock also installs `pslog_lua.h` for C embedders that already host Lua and
 need to share `pslog.logger` userdata with other native modules loaded in the
-same process.
+same process. The installed header is at `share/lua/5.5/pslog_lua.h` under
+the rock tree.
 
 The interop helpers are exported by `pslog.core`, not by the standalone
 `libpslog` shared library. Native modules that use this surface should include
@@ -496,6 +502,10 @@ build/lua-runtime/pslog_lua lua/examples/callback.lua
 
 ## Local Development
 
+The following Make targets require the full libpslog checkout. Run them
+from its root. Set `LUA_ROCKS` to a command on `PATH` or to an absolute or
+checkout-relative executable path. Use the same selection throughout.
+
 Build the local rock tree:
 
 ```sh
@@ -509,7 +519,7 @@ runtime are built from checksum-pinned Lua 5.5.1 sources with the selected
 compiler and staged under `build/lua-host/`. The local interpreter is
 `build/lua-runtime/pslog_lua`; use it for local module tests and examples.
 
-Lua 5.5.1 is the supported Lua runtime. `make lua-env` configures Lua module
+The local build pins Lua 5.5.1. `make lua-env` prints shell commands to set Lua module
 search paths for the repo-local rock tree. Native library paths are private
 to the local interpreter, so host tools keep their own runtime.
 
@@ -529,3 +539,17 @@ The Lua test suite covers:
 - semantic wrappers
 - output ownership and `close()` behavior
 - validation errors and failure cases
+
+`make lua-test` runs the `debug-lua` interop test and the installed-facade
+test. The latter uses the configured host compilers for downstream C and C++
+consumers. The local rock lives in `build/luarocks`.
+
+## Release verification
+
+In the full checkout, `make release-lua-artifacts` builds the source tarball,
+rockspec and source rock from committed inputs. The Linux release matrix
+runs `make verify-lua-artifacts` with those files, the matching x86-64 glibc
+SDK archive and its producing build in `build/x86_64-linux-gnu-release`.
+It unpacks the rock, installs it against the extracted SDK, loads the
+installed Lua facade and checks the installed interop header with C89 and
+C++ consumers. Use `make release-matrix` to prepare and verify the whole set.

@@ -5,7 +5,11 @@
 the current host's detailed baseline. Unknown hosts fail the gate until a
 baseline is deliberately captured; normal runs never rewrite baselines.
 
-Each directory has `pure-c-baseline.txt`, `lua-baseline.txt`, and an `identity`
+Run these targets from the full Git checkout. Source archives exclude the
+host baseline directories and historical text logs. For prerequisites and
+measurement settings see the [benchmark guide](../bench/README.md).
+
+Each baseline directory has `pure-c-baseline.txt`, `lua-baseline.txt`, and an `identity`
 file containing one or more aliases, one per line:
 
 ```text
