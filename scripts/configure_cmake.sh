@@ -239,6 +239,13 @@ elif [[ "$target" != none ]]; then
         "$repo_root/scripts/cpkt-toolchains.sh" ensure "$target"
     fi
     if stale_cache "$build_dir/CMakeCache.txt" "$cache_target" "$direct_toolchain"; then
+        # A wrapper change invalidates compiler probes, not the SDK's minimum OS.
+        if [[ "$target" == arm64-apple-darwin ]]; then
+            minimum=$(cache_variable "$build_dir/CMakeCache.txt" PSLOG_MACOS_DEPLOYMENT_TARGET)
+            if [[ -n "$minimum" ]]; then
+                cmake_args=("-DPSLOG_MACOS_DEPLOYMENT_TARGET:STRING=$minimum" "${cmake_args[@]}")
+            fi
+        fi
         printf 'configure_cmake: discarding stale compiler state in %s\n' "$build_dir" >&2
         cmake -E rm -f "$build_dir/CMakeCache.txt"
         cmake -E rm -rf "$build_dir/CMakeFiles"
