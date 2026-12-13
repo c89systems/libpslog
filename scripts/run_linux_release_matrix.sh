@@ -61,5 +61,5 @@ done
 ./scripts/run_timed.sh release-matrix:source-smoke make package-source-smoke
 ./scripts/run_timed.sh release-matrix:single-header cmake --build "$native_build" --target package-single-header
 ./scripts/run_timed.sh release-matrix:lua-artifacts make release-lua-artifacts verify-lua-artifacts
-./scripts/run_timed.sh release-matrix:checksums cmake --build "$native_build" --target package-checksums
+./scripts/run_timed.sh release-matrix:checksums make package-checksums
 ./scripts/run_timed.sh release-matrix:privacy make verify-release-privacy

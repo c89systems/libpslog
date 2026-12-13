@@ -316,8 +316,8 @@ package-single-header:
 	cmake --build build/$(HOST_PRESET) --target package-single-header
 
 package-checksums:
-	./scripts/configure_cmake.sh --preset $(HOST_PRESET)
-	cmake --build build/$(HOST_PRESET) --target package-checksums
+	@version=$$(./lua/scripts/release_version.sh) && \
+		cmake "-DPSLOG_ROOT=$(CURDIR)" "-DPSLOG_VERSION=$$version" -P cmake/package_checksums.cmake
 
 package-verify: build-host
 	ctest --test-dir build/$(HOST_PRESET) -R '^package_archives_test$$' --output-on-failure --stop-on-failure --no-tests=error

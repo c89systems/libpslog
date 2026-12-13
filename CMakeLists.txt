@@ -857,11 +857,3 @@ add_custom_target(invalidate-release-checksums
 foreach(producer package-archive package-single-header package-source)
     add_dependencies(${producer} invalidate-release-checksums)
 endforeach()
-
-add_custom_target(package-checksums
-    COMMAND ${CMAKE_COMMAND}
-        -DPSLOG_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
-        -DPSLOG_VERSION=${PSLOG_RESOLVED_VERSION}
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/package_checksums.cmake
-    VERBATIM
-)

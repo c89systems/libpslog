@@ -428,7 +428,9 @@ single header, and builds and installs the Lua source rock against the extracted
 native SDK. It verifies the complete checksum inventory and scans the final bytes
 for private paths and non-relocatable runtime metadata. `make package` builds
 the host artifacts. Rebuilding artifacts in `dist/` invalidates that version's
-checksum manifest before publication. `make package-verify` checks the host SDK in build scratch
+checksum manifest before publication. Once all producers have finished, run
+`make package-checksums` as a separate step. The release matrix does this automatically.
+`make package-verify` checks the host SDK in build scratch
 and reconstructs the source archive.
 
 Toolchain expectations:
