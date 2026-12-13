@@ -38,6 +38,7 @@ while IFS= read -r tag; do
   exact_tags+=("$tag")
 done < <(git -C "$repo_root" tag --points-at HEAD)
 [[ ${#exact_tags[@]} -eq 1 ]] || die 'release requires exactly one lightweight vX.Y.Z tag on HEAD'
+[[ "${exact_tags[0]}" != v0.0.0 ]] || die 'v0.0.0 is reserved for development builds and rehearsals'
 git -C "$repo_root" verify-commit HEAD >/dev/null 2>&1 || die 'HEAD must have a verified signature; run git verify-commit HEAD'
 
 expected_version=${exact_tags[0]#v}

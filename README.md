@@ -386,8 +386,10 @@ make release-matrix
 generated state first. `make release` cleans first and then runs that exact
 same proof graph; it is the final local release gate. Before cleaning, it
 requires a clean committed worktree on the resolved default branch, a verified
-commit signature, exactly one lightweight `vX.Y.Z` tag on `HEAD`, and no
-candidate-version or developer-compiler override. It then verifies Make/CMake
+commit signature, exactly one lightweight `vX.Y.Z` tag at or above `v0.1.0`
+on `HEAD`, and no candidate-version or developer-compiler override.
+Version `0.0.0` is reserved for development builds and rehearsals.
+The gate then verifies Make/CMake
 version agreement without creating tags or generated state. Rehearse a
 committed development candidate with `make prerelease`. Untagged candidates
 resolve to `0.0.0` unless `PSLOG_VERSION_OVERRIDE` selects an `X.Y.Z` candidate.
