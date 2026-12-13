@@ -419,7 +419,9 @@ CMake invocation cached a different override.
 Direct CMake configuration uses the environment to initialize the cache.
 An explicit `-DPSLOG_VERSION_OVERRIDE=X.Y.Z` takes precedence. Pass
 `-DPSLOG_VERSION_OVERRIDE=` to clear it. Regeneration retains the cached selection.
-Extracted source takes its version from its own `VERSION` and `RELEASE_MANIFEST`.
+Source snapshots without Git or release metadata accept the same validated
+override and otherwise default to `0.0.0`. A release archive requires both
+`VERSION` and `RELEASE_MANIFEST`. Its version takes precedence over overrides.
 Use `make clean-dist` to clear stale release files before a rehearsal that
 changes versions. Release preparation reuses the configured tool caches.
 

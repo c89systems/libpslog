@@ -18,11 +18,19 @@ if [[ -e "$root/.git" ]]; then
     owner=$(git -C "$root" rev-parse --show-toplevel) || die "cannot resolve owning Git checkout"
     owner=$(CDPATH= cd -- "$owner" && pwd -P)
     [[ "$owner" == "$root" ]] || die "source must own its Git checkout"
-    if [[ -n "$candidate" ]]; then
-        [[ "$candidate" =~ $version_pattern ]] || die "invalid candidate $candidate; expected X.Y.Z"
-        print_version "$candidate"
-        exit 0
-    fi
+elif [[ -f "$root/VERSION" || -f "$root/RELEASE_MANIFEST" ]]; then
+    [[ -f "$root/VERSION" && -f "$root/RELEASE_MANIFEST" ]] ||
+        die "the source archive requires VERSION and RELEASE_MANIFEST"
+    version=$(cat "$root/VERSION")
+    [[ "$version" =~ $version_pattern ]] || die "invalid source archive VERSION"
+    print_version "$version"
+    exit 0
+fi
+
+if [[ -n "$candidate" ]]; then
+    [[ "$candidate" =~ $version_pattern ]] || die "invalid candidate $candidate; expected X.Y.Z"
+    print_version "$candidate"
+elif [[ -e "$root/.git" ]]; then
     tags=$(git -C "$root" tag --points-at HEAD) || die "cannot inspect exact Git tags"
     version=
     while IFS= read -r tag; do
@@ -35,12 +43,6 @@ if [[ -e "$root/.git" ]]; then
         version=${tag#v}
     done <<< "$tags"
     print_version "${version:-0.0.0}"
-elif [[ -f "$root/VERSION" || -f "$root/RELEASE_MANIFEST" ]]; then
-    [[ -f "$root/VERSION" && -f "$root/RELEASE_MANIFEST" ]] ||
-        die "the source archive requires VERSION and RELEASE_MANIFEST"
-    version=$(cat "$root/VERSION")
-    [[ "$version" =~ $version_pattern ]] || die "invalid source archive VERSION"
-    print_version "$version"
 else
     printf '0.0.0\n'
 fi
