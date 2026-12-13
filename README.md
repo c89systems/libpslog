@@ -395,8 +395,9 @@ committed development candidate with `make prerelease`. Untagged candidates
 resolve to `0.0.0` unless `PSLOG_VERSION_OVERRIDE` selects an `X.Y.Z` candidate.
 Make applies that selection to every configure, including when a previous raw
 CMake invocation cached a different override.
-CMake retains the selected override when regenerating during a build.
-Pass `-DPSLOG_VERSION_OVERRIDE=` to clear it when configuring directly.
+Direct CMake configuration uses the environment to initialize the cache.
+An explicit `-DPSLOG_VERSION_OVERRIDE=X.Y.Z` takes precedence. Pass
+`-DPSLOG_VERSION_OVERRIDE=` to clear it. Regeneration retains the cached selection.
 Extracted source takes its version from its own `VERSION` and `RELEASE_MANIFEST`.
 Use `make clean-dist` to clear stale release files before a rehearsal that
 changes versions. Release preparation reuses the configured tool caches.

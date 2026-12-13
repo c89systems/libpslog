@@ -228,16 +228,15 @@ elif [[ "$target" != none ]]; then
     fi
 fi
 
+# Make exports its selection even when clearing a previously cached candidate.
+# Put it before caller arguments so an explicit -D still wins.
+if [[ "$source_dir" == "$repo_root" && -v PSLOG_VERSION_OVERRIDE ]]; then
+    cmake_args=("-DPSLOG_VERSION_OVERRIDE:STRING=$PSLOG_VERSION_OVERRIDE" "${cmake_args[@]}")
+fi
 if [[ -n "$preset" ]]; then
-    if [[ -n ${cmake_args[@]+present} ]]; then
-        exec cmake --preset "$preset" "${cmake_args[@]}"
-    fi
-    exec cmake --preset "$preset"
+    exec cmake --preset "$preset" "${cmake_args[@]}"
 fi
 if [[ -n "$direct_toolchain" ]]; then
     cmake_args+=("-DCMAKE_TOOLCHAIN_FILE=$direct_toolchain")
 fi
-if [[ -n ${cmake_args[@]+present} ]]; then
-    exec cmake -S "$source_dir" -B "$build_dir" "${cmake_args[@]}"
-fi
-exec cmake -S "$source_dir" -B "$build_dir"
+exec cmake -S "$source_dir" -B "$build_dir" "${cmake_args[@]}"
