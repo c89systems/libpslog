@@ -8,11 +8,20 @@ pslog_acquire_verified_archive(COMPONENT lua
     URL https://www.lua.org/ftp/lua-5.5.1.tar.gz
     SHA256 "${lua_sha256}"
     OUTPUT archive)
+# Derive both staging and compilation inputs from the verified Lua archive.
+execute_process(COMMAND "${CMAKE_COMMAND}" -E tar tf "${archive}"
+    OUTPUT_VARIABLE entries COMMAND_ERROR_IS_FATAL ANY)
+string(REPLACE "\n" ";" inputs "${entries}")
+list(FILTER inputs INCLUDE REGEX "^[^/]+/src/[^/]+[.][ch]$")
+list(TRANSFORM inputs REPLACE "^[^/]+/(src/.*)$" "\\1")
+list(REMOVE_ITEM inputs src/luac.c src/onelua.c)
+list(SORT inputs)
 pslog_stage_dependency_archive(COMPONENT lua ARCHIVE "${archive}" SHA256 "${lua_sha256}"
-    REQUIRED_FILE src/lua.c OUTPUT source)
+    REQUIRED_FILES ${inputs} OUTPUT source)
+list(FILTER inputs INCLUDE REGEX "[.]c$")
+list(REMOVE_ITEM inputs src/lua.c)
+list(TRANSFORM inputs PREPEND "${source}/" OUTPUT_VARIABLE sources)
 set(source "${source}/src")
-file(GLOB sources "${source}/*.c")
-list(REMOVE_ITEM sources "${source}/lua.c" "${source}/luac.c" "${source}/onelua.c")
 add_library(lua STATIC ${sources})
 set_target_properties(lua PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(APPLE)

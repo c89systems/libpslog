@@ -633,7 +633,7 @@ if(PSLOG_BUILD_BENCHMARKS)
         pslog_stage_dependency_archive(
             COMPONENT liblogger ARCHIVE "${liblogger_archive}"
             SHA256 c10ce24f036291e3b52c32a30f1bf53eb3d518693adac1c7d70e4ea87f974464
-            REQUIRED_FILE logger.c OUTPUT liblogger_SOURCE_DIR)
+            REQUIRED_FILES logger.c OUTPUT liblogger_SOURCE_DIR)
 
         target_sources(pslog_bench_liblogger PRIVATE
             bench/bench_liblogger.c
