@@ -44,14 +44,19 @@ elseif(PSLOG_CROSSCOMPILING AND NOT PSLOG_NATIVE_EXECUTION)
     endif()
 endif()
 
+include("${CMAKE_CURRENT_LIST_DIR}/macos_consumer.cmake")
+if(PSLOG_TARGET_ID STREQUAL "arm64-apple-darwin")
+    read_macos_build_version("${PSLOG_BUILT_SHARED_LIB}" darwin_sdk_build_version)
+endif()
+
 separate_arguments(pslog_thread_libs NATIVE_COMMAND "${PSLOG_THREAD_LIBS}")
 separate_arguments(pslog_c_flags NATIVE_COMMAND "${PSLOG_C_FLAGS}")
 separate_arguments(pslog_exe_linker_flags NATIVE_COMMAND "${PSLOG_EXE_LINKER_FLAGS}")
 list(APPEND pslog_exe_linker_flags ${PSLOG_LOCAL_LINK_OPTIONS})
+set(example_compiler ${consumer_environment} "${PSLOG_C_COMPILER}" ${pslog_c_flags} ${sdk_flags})
 
 set(library_compile_command
-    "${PSLOG_C_COMPILER}"
-    ${pslog_c_flags}
+    ${example_compiler}
     "-I${PSLOG_BINARY_DIR}/generated/include"
     "-I${PSLOG_ROOT}/include"
     "-o" "${library_binary}"
@@ -75,6 +80,7 @@ if(NOT library_compile_result EQUAL 0)
         "stderr:\n${library_compile_stderr}")
 endif()
 
+assert_macos_consumer_target("${library_binary}")
 if(NOT skip_execution)
     execute_process(
         COMMAND ${example_run_command} "${library_binary}"
@@ -86,8 +92,7 @@ if(NOT skip_execution)
 endif()
 
 set(single_header_compile_command
-    "${PSLOG_C_COMPILER}"
-    ${pslog_c_flags}
+    ${example_compiler}
     "-DPSLOG_EXAMPLE_SINGLE_HEADER=1"
     "-I${PSLOG_BINARY_DIR}/generated/include"
     "-o" "${single_header_binary}"
@@ -110,6 +115,7 @@ if(NOT single_header_compile_result EQUAL 0)
         "stderr:\n${single_header_compile_stderr}")
 endif()
 
+assert_macos_consumer_target("${single_header_binary}")
 if(NOT skip_execution)
     execute_process(
         COMMAND ${example_run_command} "${single_header_binary}"

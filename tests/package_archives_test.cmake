@@ -67,26 +67,7 @@ function(assert_consumer_runtime binary)
     endforeach()
 endfunction()
 
-function(read_macos_build_version binary output)
-    execute_process(COMMAND "${PSLOG_DISCOVERED_OTOOL}" -l "${binary}"
-        OUTPUT_VARIABLE load_commands COMMAND_ERROR_IS_FATAL ANY)
-    string(REGEX MATCH "\n[ \t]+minos ([0-9.]+)" deployment_line "${load_commands}")
-    set(deployment_target "${CMAKE_MATCH_1}")
-    string(REGEX MATCH "\n[ \t]+sdk ([0-9.]+)" sdk_line "${load_commands}")
-    if(NOT deployment_line OR NOT sdk_line)
-        message(FATAL_ERROR "Missing macOS deployment target or SDK version: ${binary}")
-    endif()
-    set(${output} "${deployment_target} (SDK ${CMAKE_MATCH_1})" PARENT_SCOPE)
-endfunction()
-
-function(assert_macos_consumer_target binary)
-    if(darwin_sdk_build_version)
-        read_macos_build_version("${binary}" consumer_build_version)
-        if(NOT consumer_build_version STREQUAL darwin_sdk_build_version)
-            message(FATAL_ERROR "macOS consumer target ${consumer_build_version} differs from SDK library target ${darwin_sdk_build_version}: ${binary}")
-        endif()
-    endif()
-endfunction()
+include("${CMAKE_CURRENT_LIST_DIR}/macos_consumer.cmake")
 
 function(assert_archive_layout archive_path)
     if(NOT EXISTS "${archive_path}")
@@ -153,10 +134,6 @@ function(assert_archive_layout archive_path)
         if(NOT PSLOG_SHARED_SONAME STREQUAL "libpslog.${PSLOG_ABI_VERSION}.dylib")
             message(FATAL_ERROR "SDK archive has unexpected Darwin ABI filename: ${PSLOG_SHARED_SONAME}")
         endif()
-        execute_process(COMMAND "${PSLOG_TARGET_TOOL_DISCOVERY}"
-            --build-dir "${PSLOG_BINARY_DIR}" --target-id "${PSLOG_TARGET_ID}" --format cmake
-            OUTPUT_VARIABLE tool_discovery_output COMMAND_ERROR_IS_FATAL ANY)
-        cmake_language(EVAL CODE "${tool_discovery_output}")
         execute_process(COMMAND "${PSLOG_DISCOVERED_OTOOL}" -hv "${shared_lib}" "${static_lib}"
             OUTPUT_VARIABLE headers COMMAND_ERROR_IS_FATAL ANY)
         string(REGEX MATCHALL "MH_MAGIC[^\n]*" machines "${headers}")
@@ -332,27 +309,7 @@ int main(void) {
         list(APPEND cmake_consumer_configure_args
             "-DCPKT_LIFECYCLE_SCRIPTS_DIR:PATH=${PSLOG_LIFECYCLE_SCRIPTS_DIR}")
     endif()
-    set(consumer_environment "")
-    set(sdk_flags "")
-    if(PSLOG_OSX_SYSROOT)
-        set(osx_sysroot "${PSLOG_OSX_SYSROOT}")
-        if(NOT IS_ABSOLUTE "${osx_sysroot}" AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
-            execute_process(COMMAND xcrun --sdk "${osx_sysroot}" --show-sdk-path
-                OUTPUT_VARIABLE osx_sysroot OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-        endif()
-        list(APPEND sdk_flags -isysroot "${osx_sysroot}")
-        list(APPEND cmake_consumer_configure_args "-DCMAKE_OSX_SYSROOT=${osx_sysroot}")
-    endif()
-    if(PSLOG_OSX_DEPLOYMENT_TARGET)
-        list(APPEND sdk_flags "-mmacosx-version-min=${PSLOG_OSX_DEPLOYMENT_TARGET}")
-        list(APPEND cmake_consumer_configure_args
-            "-DCMAKE_OSX_DEPLOYMENT_TARGET=${PSLOG_OSX_DEPLOYMENT_TARGET}")
-    endif()
-    if(PSLOG_TARGET_ID STREQUAL "arm64-apple-darwin" AND PSLOG_CROSSCOMPILING)
-        set(consumer_environment "${CMAKE_COMMAND}" -E env "OSXCROSS_SDKROOT=${osx_sysroot}")
-        list(APPEND cmake_consumer_configure_args
-            "-DPSLOG_MACOS_DEPLOYMENT_TARGET=${PSLOG_OSX_DEPLOYMENT_TARGET}")
-    endif()
+    list(APPEND cmake_consumer_configure_args ${osx_configure_args})
     execute_process(
         COMMAND ${consumer_environment} "${CMAKE_COMMAND}" -S "${cmake_consumer_root}" -B "${cmake_consumer_build}"
                 ${cmake_consumer_configure_args}
