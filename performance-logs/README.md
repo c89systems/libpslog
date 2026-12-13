@@ -49,3 +49,33 @@ compiler, preset, run count, C sample count, and C/Lua measurement settings. A f
 establishes a reference for future runs, not evidence against past regressions.
 Other files here remain historical artifacts; retain their recorded provenance
 and mark unavailable historical details as `not recorded`.
+
+## C benchmark comparison for v0.13.0 and 1d3c3df
+
+On 2026-12-13, the locally installed v0.13.0 SDK and the host build at
+`1d3c3df` produced **byte-identical benchmark executables** when linked
+statically with the same C harness. The median change in latency across
+[all 48 workloads](pure-c-v0.13.0-vs-1d3c3df.csv) was −1.0%, with 43 within
+±5%. The differences reflect run-to-run variation. There was no measurable
+change attributable to the library.
+
+These production workloads use `with()` to attach static fields once.
+Times are medians in nanoseconds per operation. Lower is better.
+
+| Workload | v0.13.0 | 1d3c3df | Change |
+| --- | ---: | ---: | ---: |
+| Console, prepared fields | 107.06 | 109.11 | +1.92% |
+| Console, constructed fields | 241.63 | 241.79 | +0.06% |
+| Console, formatted fields | 228.83 | 216.99 | −5.18% |
+| JSON, prepared fields | 115.63 | 117.47 | +1.59% |
+| JSON, constructed fields | 257.37 | 253.46 | −1.52% |
+| JSON, formatted fields | 233.30 | 232.50 | −0.34% |
+
+The harness ran on Linux x86-64 (AMD EPYC-Rome-v5) with Bootlin GCC 15.3.0,
+`-O3 -DNDEBUG`, and both liblogger and Quill disabled. Each of eight pairs
+ran both executables pinned to CPU 0 with `200000 all`, alternating which
+ran first. Percentage changes use each workload's unrounded median relative
+to v0.13.0.
+
+Separately, `make perf-gate` passed the C and Lua checks against the
+registered host baseline. The direct release comparison covered C only.
