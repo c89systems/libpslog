@@ -48,6 +48,8 @@ static void *check_worker(void *arg) {
     REQUIRE(pthread_join(nested, NULL) == 0);
   }
   if (check->fault) {
+    /* Let the parent observe the guard fault even under AddressSanitizer. */
+    REQUIRE(signal(SIGSEGV, SIG_DFL) != SIG_ERR);
     /* glibc x86-64 owns the inaccessible guard immediately below the stack. */
     *(volatile unsigned char *)((uintptr_t)base - 1u) = 0;
   }
