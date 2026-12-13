@@ -2,56 +2,33 @@ SHELL := bash
 .DEFAULT_GOAL := help
 MAKEFLAGS += --no-builtin-rules
 .NOTPARALLEL:
+export CMAKE_BUILD_PARALLEL_LEVEL ?= 2
+# An empty Make selection resolves from the checkout instead of a CMake cache.
+export PSLOG_VERSION_OVERRIDE ?=
 
 DEBUG_PRESET := debug
 HOST_PRESET := host
-VALGRIND_PRESET := valgrind
 FUZZ_PRESET := fuzz
 COVERAGE_PRESET := coverage
-# Select installed osxcross even when its cached host MIG still needs preparing.
-RELEASE_BUILD_PRESETS := \
-	x86_64-linux-gnu-release \
-	x86_64-linux-musl-release \
-	aarch64-linux-gnu-release \
-	aarch64-linux-musl-release \
-	armhf-linux-gnu-release \
-	armhf-linux-musl-release \
-	$(shell scripts/cpkt-toolchains.sh discover arm64-apple-darwin | grep -q '^prefix=.' && printf '%s' arm64-apple-darwin-release)
 
 CROSS_RELEASE_PRESETS := \
 	aarch64-linux-gnu-release \
 	aarch64-linux-musl-release \
 	armhf-linux-gnu-release \
 	armhf-linux-musl-release
-LUA_RELEASE_VERSION := $(shell ./lua/scripts/release_version.sh)
-LUA_DIST_DIR := $(CURDIR)/dist
+LUA_RELEASE_VERSION := $(shell ./lua/scripts/release_version.sh . '$(subst ','"'"',$(PSLOG_VERSION_OVERRIDE))' || printf 'INVALID')
+LUA_DIST_DIR := dist
 LUA_RELEASE_ROCKSPEC := $(LUA_DIST_DIR)/lua-pslog-$(LUA_RELEASE_VERSION)-1.rockspec
-LUA_RELEASE_PACK_DIR := $(CURDIR)/build/lua-release-pack
+LUA_RELEASE_PACK_DIR := build/lua-release-pack
 LUA_RELEASE_STAGE_NAME := lua-pslog-$(LUA_RELEASE_VERSION)
 LUA_RELEASE_STAGE_DIR := $(LUA_RELEASE_PACK_DIR)/$(LUA_RELEASE_STAGE_NAME)
-LUA_RELEASE_MANIFEST := lua/RELEASE_MANIFEST.in
 LUA_RELEASE_STAGE_SCRIPT := lua/scripts/stage_release_sources.sh
-LUA_RELEASE_STAGE_INPUTS := \
-	$(LUA_RELEASE_MANIFEST) \
-	$(LUA_RELEASE_STAGE_SCRIPT) \
-	LICENSE \
-	include/pslog.h \
-	include/pslog_lua.h \
-	lua/README.md \
-	lua/lua-pslog.rockspec.in \
-	lua/pslog/init.lua \
-	lua/scripts/render_release_rockspec.sh \
-	lua/scripts/release_version.sh \
-	lua/src/pslog_lua.c
-LUA_RELEASE_PACK_SOURCE_TAR := $(LUA_RELEASE_PACK_DIR)/$(LUA_RELEASE_STAGE_NAME).tar
-LUA_RELEASE_PACK_SOURCE_TARBALL := $(LUA_RELEASE_PACK_SOURCE_TAR).gz
 LUA_RELEASE_SOURCE_TARBALL := $(LUA_DIST_DIR)/$(LUA_RELEASE_STAGE_NAME).tar.gz
 LUA_RELEASE_PACK_ROCKSPEC := $(LUA_RELEASE_PACK_DIR)/lua-pslog-$(LUA_RELEASE_VERSION)-1.rockspec
 LUA_RELEASE_ROCK := $(LUA_DIST_DIR)/lua-pslog-$(LUA_RELEASE_VERSION)-1.src.rock
 LUA_ROCK_TREE := build/luarocks
 LUA_ROCKSPEC := $(LUA_ROCK_TREE)/lua-pslog-$(LUA_RELEASE_VERSION)-1.rockspec
 LUA_ROCK_STAMP := $(LUA_ROCK_TREE)/.installed.stamp
-LUA_ROCK_BUILD_LOCK := $(LUA_ROCK_TREE)/.build.lock.d
 LUA_ROCKS ?= luarocks
 # Resolve optional LuaRocks state only for Lua targets.  Immediate $(shell ...)
 # expansion would make every C-only Make command depend on LuaRocks.
@@ -59,7 +36,7 @@ LUA_STAGED_ROOT := build/lua-host
 LUA_STAGED_INCLUDE_DIR := $(LUA_STAGED_ROOT)/include
 LUA_STAGED_LIB_DIR := $(LUA_STAGED_ROOT)/lib
 LUA_STAGED_LUA_DEPS := $(LUA_STAGED_ROOT)/.staged.stamp
-LUA_SDK_PREFIX := $(CURDIR)/build/lua-sdk
+LUA_SDK_PREFIX := build/lua-sdk
 LUA_SDK_INCLUDE_DIR := $(LUA_SDK_PREFIX)/include
 LUA_SDK_LIB_DIR := $(LUA_SDK_PREFIX)/lib
 LUA_SDK_STAMP := $(LUA_SDK_PREFIX)/.installed.stamp
@@ -78,10 +55,9 @@ GO_PRODUCTION_DATASET := gobencher/benchmark/production_data_generated.go
 GO_PRODUCTION_DATASET_SOURCE := bench/bench_production_dataset.c
 GO_PRODUCTION_DATASET_TOOL := bench/gen_go_production_dataset.c
 GO_CKVFMT_WRAPPERS := gobencher/benchmark/cpslog_kvfmt_generated.go
-HOST_GENERATED_VERSION_HEADER := $(CURDIR)/build/host/generated/include/pslog_version.h
+HOST_GENERATED_VERSION_HEADER := build/host/generated/include/pslog_version.h
 HOST_C_COMPILER = $(shell sed -n 's/^CMAKE_C_COMPILER:[^=]*=//p' build/host/CMakeCache.txt | head -n 1)
 HOST_CXX_COMPILER = $(shell cxx=$$(sed -n 's/^CMAKE_CXX_COMPILER:[^=]*=//p' build/host/CMakeCache.txt | head -n 1); override=$$(sed -n 's/^PSLOG_ALLOW_HOST_COMPILER:[^=]*=//p' build/host/CMakeCache.txt | tail -n 1); if [ -n "$$cxx" ]; then printf '%s\n' "$$cxx"; elif [ "$$(uname -s)" = Darwin ] || [ "$$override" = 1 ] || [ "$$override" = ON ] || [ "$$override" = TRUE ] || [ "$$override" = YES ]; then command -v c++ 2>/dev/null || true; fi)
-HOST_ELF_LINKER_FLAGS = $(shell sed -n 's/^PSLOG_NONSHIPPED_ELF_LINKER_FLAGS:STRING=//p' build/$(HOST_PRESET)/CMakeCache.txt 2>/dev/null | tail -n 1)
 
 BENCH_ITERS ?= 200000
 FUZZ_TIME ?= 30
@@ -94,6 +70,7 @@ RELEASE_TIMING_FILE := $(CURDIR)/build/release-timings.tsv
 .PHONY: \
 	help \
 	build \
+	configure-debug \
 	build-debug \
 	build-host \
 	build-release \
@@ -133,19 +110,21 @@ RELEASE_TIMING_FILE := $(CURDIR)/build/release-timings.tsv
 	package-single-header \
 	package-checksums \
 	package-verify \
-	verify-release-archives \
 	verify-release-privacy \
 	lifecycle-version-contract \
 	release-matrix \
+	require-release-compiler \
 	finalize-slice \
 	release-pipeline \
 	prerelease \
 	prerelease-hardening \
 	print-release-version \
 	release-lua-artifacts \
+	lua-release-dist \
 	lua-env \
 	lua-rock \
 	lua-test \
+	verify-lua-artifacts \
 	release \
 	clean \
 	clean-dist \
@@ -185,13 +164,12 @@ help:
 		'make cross-build     Build all non-host cross release presets.' \
 		'make cross-test      Test all non-host cross release presets.' \
 		'make test-cross      Alias for make cross-test.' \
-		'make package         Build host C package artifacts, Lua artifacts, and checksums.' \
+		'make package         Build host C package artifacts and Lua artifacts.' \
 		'make package-source  Build the source release archive.' \
 		'make package-source-smoke Verify the source archive builds outside git.' \
 		'make package-single-header Build the single-header release artifact.' \
 		'make package-checksums Generate the release checksum manifest.' \
-		'make package-verify  Run package archive and release privacy verification.' \
-		'make verify-release-archives Alias for make package-verify.' \
+		'make package-verify  Verify the host SDK and source archives.' \
 		'make verify-release-privacy Run checksum-manifest privacy/relocatability gate.' \
 		'make lifecycle-version-contract Verify exact lightweight Git-tag version resolution.' \
 		'make release-matrix  Build/test/package the release target matrix.' \
@@ -208,8 +186,10 @@ help:
 		'make clean           Remove build/, dist/, and local .cache/ generated state.' \
 		'make clean-dist      Remove dist/ release artifacts.'
 
-build:
+configure-debug:
 	./scripts/configure_cmake.sh --preset $(DEBUG_PRESET)
+
+build: configure-debug
 	cmake --build --preset $(DEBUG_PRESET)
 
 deps-debug:
@@ -230,24 +210,25 @@ build-host:
 	cmake --build --preset $(HOST_PRESET)
 
 build-release:
-	@set -e; for preset in $(RELEASE_BUILD_PRESETS); do \
+	@set -e; mapfile -t targets < cmake/release-targets.txt; \
+	(($${#targets[@]})) || { printf '%s\n' 'No release targets listed in cmake/release-targets.txt' >&2; exit 1; }; \
+	for target in "$${targets[@]}"; do \
+		preset="$$target-release"; \
 		./scripts/configure_cmake.sh --preset "$$preset"; \
 		cmake --build --preset "$$preset"; \
 	done
 
-format:
-	./scripts/configure_cmake.sh --preset $(DEBUG_PRESET)
+format: configure-debug
 	cmake --build --preset format
 
-format-check:
-	./scripts/configure_cmake.sh --preset $(DEBUG_PRESET)
+format-check: configure-debug
 	cmake --build --preset format-check
 
 clangd: build
 	./scripts/clangd_check.sh
 
 test: build
-	ctest --preset $(DEBUG_PRESET) --output-on-failure
+	$(TIMED) test ctest --preset $(DEBUG_PRESET) --output-on-failure
 
 test-debug: test
 
@@ -255,31 +236,25 @@ test-host: build-host
 	ctest --preset $(HOST_PRESET) --output-on-failure
 
 gobencher-tests: build-host lua-rock $(GO_PRODUCTION_DATASET) $(GO_CKVFMT_WRAPPERS)
-	cd gobencher && CC="$(HOST_C_COMPILER)" CXX="$(HOST_CXX_COMPILER)" "$(CURDIR)/scripts/local-go.sh" test -a ./...
+	cd gobencher && "$(CURDIR)/scripts/local-go.sh" test -count=1 ./...
 
-bench-freeze-baseline: build-host lua-rock $(GO_PRODUCTION_DATASET) $(GO_CKVFMT_WRAPPERS)
+bench-freeze-baseline: gobencher-tests
 	CC="$(HOST_C_COMPILER)" CXX="$(HOST_CXX_COMPILER)" ./bench/run_rebaseline.sh
 
-perf-gate: build-host lua-rock $(GO_PRODUCTION_DATASET) $(GO_CKVFMT_WRAPPERS)
+perf-gate: gobencher-tests
 	CC="$(HOST_C_COMPILER)" CXX="$(HOST_CXX_COMPILER)" ./bench/run_perf_gate.sh
 
-test-all:
-	$(TIMED) test $(MAKE) test
-	$(TIMED) valgrind $(MAKE) valgrind
-	$(TIMED) fuzz-smoke $(MAKE) fuzz-smoke
-	$(TIMED) cross-test $(MAKE) cross-test
-	$(TIMED) gobencher-tests $(MAKE) gobencher-tests
-	$(TIMED) perf-gate $(MAKE) perf-gate
+test-all: test valgrind fuzz-smoke cross-test perf-gate
 
-valgrind:
-	./scripts/configure_cmake.sh --preset $(VALGRIND_PRESET)
-	cmake --build --preset $(VALGRIND_PRESET)
-	valgrind --leak-check=full --track-origins=yes --error-exitcode=1 \
-		./build/$(VALGRIND_PRESET)/pslog_valgrind_facade_tests
+valgrind: configure-debug
+	@grep -Fxq 'PSLOG_BOOTLIN_TOOLCHAIN:BOOL=TRUE' build/$(DEBUG_PRESET)/CMakeCache.txt || { printf '%s\n' 'Valgrind requires the native x86-64 Bootlin Debug build.' >&2; exit 1; }
+	cmake --build --preset valgrind
+	$(TIMED) valgrind env GLIBC_TUNABLES=glibc.pthread.stack_cache_size=0 \
+		valgrind --leak-check=full --track-origins=yes --error-exitcode=1 \
+		./build/$(DEBUG_PRESET)/pslog_valgrind_facade_tests
 
 coverage:
 	./scripts/configure_cmake.sh --preset $(COVERAGE_PRESET)
-	cmake --build --preset $(COVERAGE_PRESET)
 	cmake --build --preset coverage-report
 
 fuzz:
@@ -325,12 +300,8 @@ test-cross: cross-test
 
 package:
 	./scripts/configure_cmake.sh --preset $(HOST_PRESET)
-	cmake --build build/$(HOST_PRESET) --target package-clean-dist
-	cmake --build build/$(HOST_PRESET) --target package-archive
-	cmake --build build/$(HOST_PRESET) --target package-single-header
-	cmake --build build/$(HOST_PRESET) --target package-source
+	cmake --build build/$(HOST_PRESET) --target package-archive package-single-header package-source
 	$(MAKE) release-lua-artifacts
-	cmake --build build/$(HOST_PRESET) --target package-checksums
 
 package-source:
 	./scripts/configure_cmake.sh --preset $(HOST_PRESET)
@@ -338,47 +309,37 @@ package-source:
 
 package-source-smoke:
 	./scripts/configure_cmake.sh --preset $(HOST_PRESET)
-	cmake -DPSLOG_ROOT=$(CURDIR) -DPSLOG_BINARY_DIR=$(CURDIR)/build/$(HOST_PRESET) -DPSLOG_VERSION=$(LUA_RELEASE_VERSION) -DPSLOG_TOOLCHAIN_RELATIVE=cmake/toolchains/linux-x86_64-gnu.cmake -P tests/source_archive_smoke_test.cmake
+	cmake "-DPSLOG_ROOT=$(CURDIR)" "-DPSLOG_BINARY_DIR=$(CURDIR)/build/$(HOST_PRESET)" "-DPSLOG_VERSION=$(LUA_RELEASE_VERSION)" -DPSLOG_TOOLCHAIN_RELATIVE=cmake/toolchains/host.cmake -P tests/source_archive_smoke_test.cmake
 
 package-single-header:
 	./scripts/configure_cmake.sh --preset $(HOST_PRESET)
 	cmake --build build/$(HOST_PRESET) --target package-single-header
 
 package-checksums:
-	./scripts/configure_cmake.sh --preset $(HOST_PRESET)
-	cmake --build build/$(HOST_PRESET) --target package-checksums
+	@version=$$(./lua/scripts/release_version.sh) && \
+		cmake "-DPSLOG_ROOT=$(CURDIR)" "-DPSLOG_VERSION=$$version" -P cmake/package_checksums.cmake
 
-package-verify:
-	./scripts/configure_cmake.sh --preset $(HOST_PRESET)
-	ctest --test-dir build/$(HOST_PRESET) -R '^(package_archives_test|release_privacy_gate_test)$$' --output-on-failure --stop-on-failure --no-tests=error
-	cmake -DPSLOG_ROOT=$(CURDIR) -DPSLOG_BINARY_DIR=$(CURDIR)/build/$(HOST_PRESET) -DPSLOG_VERSION=$(LUA_RELEASE_VERSION) -DPSLOG_TOOLCHAIN_RELATIVE=cmake/toolchains/linux-x86_64-gnu.cmake -P tests/source_archive_smoke_test.cmake
-	cmake --build build/$(HOST_PRESET) --target package-privacy-gate
-
-verify-release-archives: package-verify
+package-verify: build-host
+	ctest --test-dir build/$(HOST_PRESET) -R '^package_archives_test$$' --output-on-failure --stop-on-failure --no-tests=error
+	$(MAKE) package-source-smoke
 
 verify-release-privacy:
-	./scripts/configure_cmake.sh --preset $(HOST_PRESET)
-	./scripts/verify_release_privacy.sh --build-dir build/$(HOST_PRESET) --target-id x86_64-linux-gnu
+	./scripts/verify_release_privacy.sh --build-dir build/x86_64-linux-gnu-release --target-id x86_64-linux-gnu --darwin-build-dir build/arm64-apple-darwin-release
 
 release-matrix:
-	./scripts/run_linux_release_matrix.sh
+	LUA_ROCKS="$(LUA_ROCKS)" ./scripts/run_linux_release_matrix.sh
 
 lifecycle-version-contract:
 	./scripts/lifecycle_version_contract.sh
 
 finalize-slice: format clangd build-host
 	./scripts/configure_cmake.sh --preset $(HOST_PRESET)
-	ctest --test-dir build/$(HOST_PRESET) -R '^(pslog_tests|pslog_single_header_tests|example_integration_test|public_symbol_visibility_test|darwin_linker_route_test)$$' --output-on-failure --stop-on-failure --no-tests=error
+	ctest --test-dir build/$(HOST_PRESET) -R '^(pslog_tests|pslog_single_header_tests|example_integration_test|public_symbol_visibility_test)$$' --output-on-failure --stop-on-failure --no-tests=error
 
-release-pipeline:
-	$(TIMED) format-check $(MAKE) format-check
-	$(TIMED) test $(MAKE) test
-	$(TIMED) valgrind $(MAKE) valgrind
-	$(TIMED) fuzz-smoke $(MAKE) fuzz-smoke
-	$(TIMED) gobencher-tests $(MAKE) gobencher-tests
-	$(TIMED) lua-test $(MAKE) lua-test
-	$(TIMED) perf-gate $(MAKE) perf-gate
-	$(TIMED) release-matrix $(MAKE) release-matrix
+require-release-compiler:
+	bash scripts/require-release-compiler.sh
+
+release-pipeline: require-release-compiler format-check test valgrind fuzz-smoke lua-test perf-gate release-matrix
 
 prerelease: release-pipeline
 
@@ -389,38 +350,35 @@ print-release-version:
 
 release-lua-artifacts: $(LUA_RELEASE_ROCKSPEC) $(LUA_RELEASE_SOURCE_TARBALL) $(LUA_RELEASE_ROCK)
 
+lua-release-dist:
+	@test ! -L "$(LUA_DIST_DIR)" || { printf '%s\n' 'Refusing redirected Lua release output directory.' >&2; exit 1; }
+	cmake "-DPSLOG_ROOT=$(CURDIR)" "-DPSLOG_VERSION=$(LUA_RELEASE_VERSION)" \
+		-DPSLOG_INVALIDATE_CHECKSUMS=ON -P cmake/package_checksums.cmake
+
 $(LUA_RELEASE_PACK_DIR):
 	mkdir -p "$(LUA_RELEASE_PACK_DIR)"
 
 $(LUA_DIST_DIR):
 	mkdir -p "$(LUA_DIST_DIR)"
 
-$(LUA_RELEASE_STAGE_DIR): $(LUA_RELEASE_STAGE_INPUTS) $(LUA_SDK_STAMP) | $(LUA_RELEASE_PACK_DIR)
+# Staging reads committed inputs, whose changes can leave working-tree mtimes untouched.
+$(LUA_RELEASE_STAGE_DIR): FORCE $(LUA_SDK_STAMP) | $(LUA_RELEASE_PACK_DIR)
 	rm -rf "$(LUA_RELEASE_STAGE_DIR)"
 	bash "$(LUA_RELEASE_STAGE_SCRIPT)" "$(CURDIR)" "$(LUA_RELEASE_STAGE_DIR)" "$(LUA_RELEASE_VERSION)" "$(LUA_SDK_INCLUDE_DIR)/pslog_version.h"
 
-$(LUA_RELEASE_ROCKSPEC): $(LUA_ROCK_SOURCES) Makefile | $(LUA_DIST_DIR)
-	./lua/scripts/render_release_rockspec.sh "$(LUA_RELEASE_VERSION)" "$(LUA_RELEASE_ROCKSPEC)"
+$(LUA_RELEASE_ROCKSPEC): $(LUA_RELEASE_STAGE_DIR) Makefile | lua-release-dist $(LUA_DIST_DIR)
+	cd "$(LUA_RELEASE_STAGE_DIR)" && ./lua/scripts/render_release_rockspec.sh "$(LUA_RELEASE_VERSION)" "$(CURDIR)/$@"
 
 $(LUA_RELEASE_PACK_ROCKSPEC): Makefile $(LUA_RELEASE_STAGE_DIR)
-	cd "$(LUA_RELEASE_STAGE_DIR)" && ./lua/scripts/render_release_rockspec.sh "$(LUA_RELEASE_VERSION)" "../$(notdir $(LUA_RELEASE_PACK_ROCKSPEC))" "file://$(notdir $(LUA_RELEASE_PACK_SOURCE_TARBALL))" ""
+	cd "$(LUA_RELEASE_STAGE_DIR)" && ./lua/scripts/render_release_rockspec.sh "$(LUA_RELEASE_VERSION)" "../$(notdir $(LUA_RELEASE_PACK_ROCKSPEC))" "file://$(notdir $(LUA_RELEASE_SOURCE_TARBALL))" ""
 
-$(LUA_RELEASE_SOURCE_TARBALL): $(LUA_RELEASE_STAGE_DIR) | $(LUA_DIST_DIR)
-	rm -f "$(LUA_RELEASE_PACK_SOURCE_TAR)" "$(LUA_RELEASE_PACK_SOURCE_TARBALL)"
-	cd "$(LUA_RELEASE_PACK_DIR)" && tar -cf "$(notdir $(LUA_RELEASE_PACK_SOURCE_TAR))" --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX "$(LUA_RELEASE_STAGE_NAME)"
-	gzip -n -9 -f "$(LUA_RELEASE_PACK_SOURCE_TAR)"
-	cp "$(LUA_RELEASE_PACK_SOURCE_TARBALL)" "$(LUA_RELEASE_SOURCE_TARBALL)"
+$(LUA_RELEASE_SOURCE_TARBALL): $(LUA_RELEASE_STAGE_DIR) cmake/pslog_archive.cmake | lua-release-dist $(LUA_DIST_DIR)
+	cmake "-DPSLOG_ROOT=$(CURDIR)" "-DPSLOG_ARCHIVE=$(CURDIR)/$@" \
+		"-DPSLOG_ARCHIVE_PARENT=$(CURDIR)/$(LUA_RELEASE_PACK_DIR)" \
+		"-DPSLOG_ARCHIVE_ENTRY=$(LUA_RELEASE_STAGE_NAME)" -P cmake/pslog_archive.cmake
 
-$(LUA_RELEASE_ROCK): $(LUA_RELEASE_PACK_ROCKSPEC) $(LUA_RELEASE_ROCKSPEC) $(LUA_RELEASE_SOURCE_TARBALL)
-	chmod 644 "$(LUA_RELEASE_PACK_ROCKSPEC)" "$(LUA_RELEASE_PACK_SOURCE_TARBALL)"
-	TZ=UTC touch -t 198001010000 "$(LUA_RELEASE_PACK_ROCKSPEC)" "$(LUA_RELEASE_PACK_SOURCE_TARBALL)"
-	rm -f "$(LUA_RELEASE_PACK_DIR)/$(notdir $(LUA_RELEASE_ROCK))"
-	cd "$(LUA_RELEASE_PACK_DIR)" && TZ=UTC zip -X -9 "$(notdir $(LUA_RELEASE_ROCK))" "$(notdir $(LUA_RELEASE_PACK_ROCKSPEC))" "$(notdir $(LUA_RELEASE_PACK_SOURCE_TARBALL))"
-	@set -eu; verify_dir="$$(mktemp -d "$(CURDIR)/build/lua-rock-verify.XXXXXX")"; \
-	trap 'rm -rf "$$verify_dir"' EXIT; \
-	cd "$$verify_dir" && "$(LUA_ROCKS)" unpack "$(LUA_RELEASE_PACK_DIR)/$(notdir $(LUA_RELEASE_ROCK))"
-	mv "$(LUA_RELEASE_PACK_DIR)/$(notdir $(LUA_RELEASE_ROCK))" "$(LUA_RELEASE_ROCK)"
-	rm -rf "$(LUA_RELEASE_PACK_DIR)"
+$(LUA_RELEASE_ROCK): $(LUA_RELEASE_PACK_ROCKSPEC) $(LUA_RELEASE_ROCKSPEC) $(LUA_RELEASE_SOURCE_TARBALL) lua/scripts/pack_source_rock.sh
+	./lua/scripts/pack_source_rock.sh "$(LUA_ROCKS)" "$(CURDIR)/$(LUA_RELEASE_PACK_ROCKSPEC)" "$(CURDIR)/$(LUA_RELEASE_SOURCE_TARBALL)" "$(CURDIR)/$@"
 
 lua-rock: $(LUA_ROCK_STAMP)
 
@@ -435,32 +393,39 @@ $(LUA_ROCKSPEC): $(LUA_ROCK_SOURCES)
 
 $(LUA_STAGED_LUA_DEPS): FORCE
 	./scripts/configure_cmake.sh --source cmake/lua --build build/lua-runtime --target host -- -DCMAKE_BUILD_TYPE=Release
-	cmake --build build/lua-runtime
-	cmake --install build/lua-runtime --prefix "$(CURDIR)/$(LUA_STAGED_ROOT)"
-	touch "$@"
+	cmake --build build/lua-runtime --target stage-lua
 
 $(LUA_SDK_STAMP): build-host
-	rm -rf "$(LUA_SDK_PREFIX)"
-	cmake --install build/$(HOST_PRESET) --prefix "$(LUA_SDK_PREFIX)"
-	test -f "$(LUA_SDK_INCLUDE_DIR)/pslog.h"
-	test -f "$(LUA_SDK_INCLUDE_DIR)/pslog_version.h"
-	{ test -e "$(LUA_SDK_LIB_DIR)/libpslog.so" || test -e "$(LUA_SDK_LIB_DIR)/libpslog.dylib"; }
-	touch "$@"
+	cmake --build --preset $(HOST_PRESET) --target stage-lua-sdk
 
-$(LUA_ROCK_STAMP): $(LUA_ROCKSPEC) $(LUA_ROCK_SOURCES) $(LUA_STAGED_LUA_DEPS) $(LUA_SDK_STAMP)
-	./scripts/with_lock.sh "$(LUA_ROCK_BUILD_LOCK)" bash lua/scripts/build_local_rock.sh "$(LUA_ROCKS)" "$(CURDIR)/$(LUA_ROCKSPEC)" "$(CURDIR)/$(LUA_ROCK_TREE)" "$(HOST_C_COMPILER)"
-	touch "$(LUA_ROCK_STAMP)"
+# The stamp records the resolved tool used by the last successful install.
+$(LUA_ROCK_STAMP): $(LUA_ROCKSPEC) $(LUA_ROCK_SOURCES) $(LUA_STAGED_LUA_DEPS) $(LUA_SDK_STAMP) FORCE
+	@set -eu; rocks=$$(bash lua/scripts/resolve_luarocks.sh "$(LUA_ROCKS)"); \
+	rock_installed() { \
+		[[ -f "$(LUA_ROCK_TREE)/lib/lua/5.5/pslog/core.so" && \
+		   -f "$(LUA_ROCK_TREE)/share/lua/5.5/pslog/init.lua" && \
+		   -f "$(LUA_ROCK_TREE)/share/lua/5.5/pslog_lua.h" ]]; \
+	}; \
+	if [[ -z "$(filter-out FORCE,$?)" && -f "$@" && ! "$$rocks" -nt "$@" && "$$(cat "$@")" == "$$rocks" ]] && rock_installed; then exit 0; fi; \
+	rm -f "$@"; \
+	bash lua/scripts/build_local_rock.sh "$$rocks" "$(CURDIR)/$(LUA_ROCKSPEC)" "$(CURDIR)/$(LUA_ROCK_TREE)" "$(HOST_C_COMPILER)"; \
+	rock_installed || { printf 'LuaRocks did not install the libpslog module, facade, and interop header under %s\n' "$(LUA_ROCK_TREE)" >&2; exit 1; }; \
+	printf '%s\n' "$$rocks" > "$@"
 
 lua-test: lua-rock
-	./lua/scripts/check_binding_boundary.sh "$(LUA_ROCK_TREE)"
-	CC="$(HOST_C_COMPILER)" CXX="$(HOST_CXX_COMPILER)" ./lua/scripts/run_interop_embedder_test.sh "$(CURDIR)/build/$(HOST_PRESET)" "$(LUA_RELEASE_VERSION)" "$(LUA_ROCK_TREE)" "$(LUA_SDK_PREFIX)"
-	eval "$$($(LUA_ROCKS) path --tree $(LUA_ROCK_TREE))" && "$(CURDIR)/build/lua-runtime/pslog_lua" lua/tests/test_pslog.lua
+	./scripts/configure_cmake.sh --preset debug-lua
+	cmake --build --preset debug-lua --target pslog_lua_interop_tests
+	LUA_ROCKS="$(LUA_ROCKS)" ctest --preset debug-lua -R '^(pslog_lua_interop_tests|lua_installed_facade_test)$$'
+
+verify-lua-artifacts: $(LUA_STAGED_LUA_DEPS)
+	LUA_ROCKS="$(LUA_ROCKS)" ctest --test-dir build/lua-runtime -R '^lua_release_artifacts_test$$' --output-on-failure --stop-on-failure --no-tests=error
 
 $(GO_PRODUCTION_DATASET): $(HOST_GENERATED_VERSION_HEADER) $(GO_PRODUCTION_DATASET_TOOL) $(GO_PRODUCTION_DATASET_SOURCE)
 	@set -eu; tmp_bin="$$(mktemp "$(CURDIR)/build/.gen_go_production_dataset.XXXXXX")"; tmp_output="$$(mktemp "$(CURDIR)/build/.gen_go_production_dataset_output.XXXXXX")"; \
 	trap 'rm -f "$$tmp_bin" "$$tmp_output"' EXIT; \
 	rm -f "$$tmp_bin"; \
-		"$(HOST_C_COMPILER)" -std=c99 -O2 -I"$(CURDIR)" -I"$(CURDIR)/include" -I"$(CURDIR)/build/host/generated/include" "$(GO_PRODUCTION_DATASET_TOOL)" "$(GO_PRODUCTION_DATASET_SOURCE)" $(foreach flag,$(HOST_ELF_LINKER_FLAGS),'$(flag)') -o "$$tmp_bin"; \
+	mapfile -t link_options < "build/$(HOST_PRESET)/pslog-local-link-options"; \
+		"$(HOST_C_COMPILER)" -std=c99 -O2 -I"$(CURDIR)" -I"$(CURDIR)/include" -I"$(CURDIR)/build/host/generated/include" "$(GO_PRODUCTION_DATASET_TOOL)" "$(GO_PRODUCTION_DATASET_SOURCE)" "$${link_options[@]}" -o "$$tmp_bin"; \
 		"$$tmp_bin" >"$$tmp_output"; \
 	mv "$$tmp_output" "$(GO_PRODUCTION_DATASET)"
 

@@ -28,9 +28,4 @@ if [[ -z "$CC" || ! -x "$CC" || -z "$CXX" || ! -x "$CXX" ]]; then
 fi
 export CC CXX
 
-if [[ "${PSLOG_REBASELINE_VALIDATE_ONLY:-}" = 1 ]]; then
-  printf 'CC=%s\nCXX=%s\n' "$CC" "$CXX"
-  exit 0
-fi
-
 exec "$repo_root/bench/run_perf_gate.sh" --freeze-baseline

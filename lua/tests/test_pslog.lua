@@ -1,4 +1,5 @@
 local pslog = require("pslog")
+local scratch = assert(os.getenv("TMPDIR"), "run this test with make lua-test")
 
 local function assert_eq(got, want, msg)
   if got ~= want then
@@ -24,7 +25,7 @@ local function read_all(path)
 end
 
 do
-  local path = "/tmp/libpslog-lua-basic.log"
+  local path = scratch .. "/libpslog-lua-basic.log"
   local log = pslog.new(path, {
     mode = "json",
     no_color = true,
@@ -83,7 +84,7 @@ do
 end
 
 do
-  local path = "/tmp/libpslog-lua-derived.log"
+  local path = scratch .. "/libpslog-lua-derived.log"
   local log = pslog.new_json(path, {
     no_color = true,
     disable_timestamp = true,
@@ -102,8 +103,8 @@ do
 end
 
 do
-  local ctor_path = "/tmp/libpslog-lua-level-field-ctor.log"
-  local derived_path = "/tmp/libpslog-lua-level-field-derived.log"
+  local ctor_path = scratch .. "/libpslog-lua-level-field-ctor.log"
+  local derived_path = scratch .. "/libpslog-lua-level-field-derived.log"
   local ctor = pslog.new_json(ctor_path, {
     no_color = true,
     disable_timestamp = true,
@@ -133,7 +134,7 @@ do
 end
 
 do
-  local path = "/tmp/libpslog-lua-console.log"
+  local path = scratch .. "/libpslog-lua-console.log"
   local log = pslog.new(path, {
     mode = "console",
     no_color = true,
@@ -169,7 +170,7 @@ do
 end
 
 do
-  local path = "/tmp/libpslog-lua-numeric-keys.log"
+  local path = scratch .. "/libpslog-lua-numeric-keys.log"
   local log = pslog.new_json(path, {
     no_color = true,
     disable_timestamp = true,
@@ -191,7 +192,7 @@ do
 end
 
 do
-  local path = "/tmp/libpslog-lua-table-temporaries.log"
+  local path = scratch .. "/libpslog-lua-table-temporaries.log"
   local log = pslog.new_json(path, {
     no_color = true,
     disable_timestamp = true,
@@ -245,7 +246,7 @@ do
 end
 
 do
-  local path = "/tmp/libpslog-lua-wrappers.log"
+  local path = scratch .. "/libpslog-lua-wrappers.log"
   local log = pslog.new_json(path, {
     no_color = true,
     disable_timestamp = true,
@@ -289,7 +290,7 @@ do
 end
 
 do
-  local path = "/tmp/libpslog-lua-time-defaults.log"
+  local path = scratch .. "/libpslog-lua-time-defaults.log"
   local log = pslog.new_json(path, {
     no_color = true,
     disable_timestamp = true,
@@ -428,7 +429,7 @@ do
 end
 
 do
-  local path = "/tmp/libpslog-lua-close.log"
+  local path = scratch .. "/libpslog-lua-close.log"
   local log = pslog.new_json(path, {
     no_color = true,
     disable_timestamp = true,

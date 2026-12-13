@@ -7,7 +7,7 @@ foreach(required IN ITEMS
 endforeach()
 
 execute_process(
-    COMMAND "${PSLOG_READELF}" -l "${PSLOG_BINARY}"
+    COMMAND "${CMAKE_COMMAND}" -E env LC_ALL=C "${PSLOG_READELF}" -l "${PSLOG_BINARY}"
     RESULT_VARIABLE interpreter_result
     OUTPUT_VARIABLE interpreter_output
     ERROR_VARIABLE interpreter_error
@@ -22,7 +22,7 @@ if(NOT CMAKE_MATCH_1 STREQUAL PSLOG_BOOTLIN_INTERPRETER)
 endif()
 
 execute_process(
-    COMMAND "${PSLOG_READELF}" -d "${PSLOG_BINARY}"
+    COMMAND "${CMAKE_COMMAND}" -E env LC_ALL=C "${PSLOG_READELF}" -d "${PSLOG_BINARY}"
     RESULT_VARIABLE dynamic_result
     OUTPUT_VARIABLE dynamic_output
     ERROR_VARIABLE dynamic_error

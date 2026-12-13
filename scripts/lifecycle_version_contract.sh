@@ -26,15 +26,11 @@ fi
 [[ "$branch" == "$default_branch" ]] || die "release must run on default branch $default_branch; HEAD is on $branch"
 [[ -z "$(git -C "$repo_root" status --porcelain=v1 -uall)" ]] || die 'release requires a clean committed worktree'
 [[ -z "${PSLOG_VERSION_OVERRIDE:-}" ]] || die 'release forbids a candidate version override'
-host_compiler_override=${PSLOG_ALLOW_HOST_COMPILER:-}
-case "${host_compiler_override,,}" in
-  ''|0|off|no|false|n|ignore|notfound|*-notfound) ;;
-  *) die 'release forbids the developer host compiler override' ;;
-esac
+bash "$repo_root/scripts/require-release-compiler.sh"
 
 exact_tags=()
 while IFS= read -r tag; do
-  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] || continue
+  [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || continue
   if git -C "$repo_root" symbolic-ref --quiet "refs/tags/$tag" >/dev/null 2>&1 ||
      [[ "$(git -C "$repo_root" cat-file -t "refs/tags/$tag")" != commit ]]; then
     die "exact release tag $tag must be lightweight, not annotated or symbolic"
@@ -42,6 +38,7 @@ while IFS= read -r tag; do
   exact_tags+=("$tag")
 done < <(git -C "$repo_root" tag --points-at HEAD)
 [[ ${#exact_tags[@]} -eq 1 ]] || die 'release requires exactly one lightweight vX.Y.Z tag on HEAD'
+[[ "${exact_tags[0]}" != v0.0.0 ]] || die 'v0.0.0 is reserved for development builds and rehearsals'
 git -C "$repo_root" verify-commit HEAD >/dev/null 2>&1 || die 'HEAD must have a verified signature; run git verify-commit HEAD'
 
 expected_version=${exact_tags[0]#v}

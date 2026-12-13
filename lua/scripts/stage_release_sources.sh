@@ -78,7 +78,7 @@ done < <(if [[ "$use_git" -eq 1 ]]; then git -C "$repo_root" show "HEAD:$manifes
 
 mkdir -p "$stage_dir/include"
 cp "$version_header" "$stage_dir/include/pslog_version.h"
-cp "$stage_dir/lua/README.md" "$stage_dir/README.md"
+printf '# lua-pslog\n\nSee the [Lua API reference](lua/README.md).\n' >"$stage_dir/README.md"
 staged_entries+=("include/pslog_version.h" "README.md" "VERSION" "RELEASE_MANIFEST")
 
 printf '%s\n' "$version" >"$stage_dir/VERSION"

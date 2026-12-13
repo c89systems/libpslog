@@ -1,0 +1,55 @@
+set(osx_configure_args "")
+set(consumer_environment "")
+set(sdk_flags "")
+if(PSLOG_OSX_SYSROOT)
+    set(osx_sysroot "${PSLOG_OSX_SYSROOT}")
+    if(NOT IS_ABSOLUTE "${osx_sysroot}" AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+        execute_process(COMMAND xcrun --sdk "${osx_sysroot}" --show-sdk-path
+            OUTPUT_VARIABLE osx_sysroot OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    endif()
+    list(APPEND sdk_flags -isysroot "${osx_sysroot}")
+    list(APPEND osx_configure_args "-DCMAKE_OSX_SYSROOT=${osx_sysroot}")
+endif()
+if(PSLOG_OSX_DEPLOYMENT_TARGET)
+    list(APPEND sdk_flags "-mmacosx-version-min=${PSLOG_OSX_DEPLOYMENT_TARGET}")
+    list(APPEND osx_configure_args
+        "-DCMAKE_OSX_DEPLOYMENT_TARGET=${PSLOG_OSX_DEPLOYMENT_TARGET}")
+endif()
+if(PSLOG_TARGET_ID STREQUAL "arm64-apple-darwin" AND PSLOG_CROSSCOMPILING)
+    get_filename_component(bin_dir "${PSLOG_C_COMPILER}" DIRECTORY)
+    get_filename_component(osxcross_root "${bin_dir}" DIRECTORY)
+    get_filename_component(wrapper "${PSLOG_C_COMPILER}" NAME)
+    string(REGEX REPLACE "-clang$" "" prefix "${wrapper}")
+    set(consumer_environment "${CMAKE_COMMAND}" -E env "OSXCROSS_SDKROOT=${osx_sysroot}"
+        "OSXCROSS_ROOT=${osxcross_root}" "CPKT_OSXCROSS_HOST=${prefix}")
+    list(APPEND osx_configure_args
+        "-DPSLOG_MACOS_DEPLOYMENT_TARGET=${PSLOG_OSX_DEPLOYMENT_TARGET}")
+endif()
+
+if(PSLOG_TARGET_ID STREQUAL "arm64-apple-darwin")
+    execute_process(COMMAND "${PSLOG_TARGET_TOOL_DISCOVERY}"
+        --build-dir "${PSLOG_BINARY_DIR}" --target-id "${PSLOG_TARGET_ID}" --format cmake
+        OUTPUT_VARIABLE tool_discovery_output COMMAND_ERROR_IS_FATAL ANY)
+    cmake_language(EVAL CODE "${tool_discovery_output}")
+endif()
+
+function(read_macos_build_version binary output)
+    execute_process(COMMAND "${PSLOG_DISCOVERED_OTOOL}" -l "${binary}"
+        OUTPUT_VARIABLE load_commands COMMAND_ERROR_IS_FATAL ANY)
+    string(REGEX MATCH "\n[ \t]+minos ([0-9.]+)" deployment_line "${load_commands}")
+    set(deployment_target "${CMAKE_MATCH_1}")
+    string(REGEX MATCH "\n[ \t]+sdk ([0-9.]+)" sdk_line "${load_commands}")
+    if(NOT deployment_line OR NOT sdk_line)
+        message(FATAL_ERROR "Missing macOS deployment target or SDK version: ${binary}")
+    endif()
+    set(${output} "${deployment_target} (SDK ${CMAKE_MATCH_1})" PARENT_SCOPE)
+endfunction()
+
+function(assert_macos_consumer_target binary)
+    if(darwin_sdk_build_version)
+        read_macos_build_version("${binary}" consumer_build_version)
+        if(NOT consumer_build_version STREQUAL darwin_sdk_build_version)
+            message(FATAL_ERROR "macOS consumer target ${consumer_build_version} differs from SDK library target ${darwin_sdk_build_version}: ${binary}")
+        endif()
+    endif()
+endfunction()

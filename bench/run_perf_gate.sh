@@ -32,13 +32,9 @@ require_command() {
 run_go_bench() {
     local pattern="$1"
     local out_file="$2"
-    local tmpcache
-
-    tmpcache="$(mktemp -d "$scratch/go-cache.XXXXXX")"
     (
-        trap 'rm -rf "$tmpcache"' EXIT
         cd "$repo_root/gobencher"
-        GOCACHE="$tmpcache" "$repo_root/scripts/local-go.sh" test ./benchmark -run '^$' -bench "$pattern" -benchmem -benchtime="$PSLOG_PERF_GO_BENCHTIME" -count=1
+        "$repo_root/scripts/local-go.sh" test ./benchmark -run '^$' -bench "$pattern" -benchmem -benchtime="$PSLOG_PERF_GO_BENCHTIME" -count=1
     ) | tee "$out_file"
 }
 
@@ -51,7 +47,6 @@ run_maybe_pinned() {
 }
 
 require_command cmake
-require_command ctest
 require_command go
 require_command awk
 require_command mktemp
@@ -65,6 +60,19 @@ if [[ -z "${CXX:-}" || ! -x "${CXX}" ]]; then
     exit 1
 fi
 export CC CXX
+
+host_cache="$repo_root/build/host/CMakeCache.txt"
+for option in PSLOG_BENCHMARK_WITH_LIBLOGGER PSLOG_BENCHMARK_WITH_QUILL; do
+    value=$(sed -n "s/^${option}:[^=]*=//p" "$host_cache" | tail -n 1)
+    case "${value^^}" in
+        OFF|0|FALSE|NO|N|IGNORE|NOTFOUND|*-NOTFOUND) ;;
+        *)
+            printf 'performance gate requires %s disabled in the host build\n' "$option" >&2
+            printf '%s\n' 'Reconfigure host with both optional comparisons set to OFF, then retry.' >&2
+            exit 1
+            ;;
+    esac
+done
 
 PSLOG_PERF_C_ITERS="${PSLOG_PERF_C_ITERS:-200000}"
 PSLOG_PERF_C_SAMPLES="${PSLOG_PERF_C_SAMPLES:-5}"
@@ -90,12 +98,9 @@ fi
 
 cd "$repo_root"
 
-"$repo_root/scripts/configure_cmake.sh" --preset host -- \
-  -DPSLOG_BENCHMARK_WITH_LIBLOGGER=OFF \
-  -DPSLOG_BENCHMARK_WITH_QUILL=OFF
-cmake --build --preset host
-ctest --preset host
-make lua-rock
+if [[ "$freeze" == 1 ]]; then
+    ctest --preset host --no-tests=error
+fi
 
 printf '\n== pure C regression gate ==\n'
 pure_c_samples=()
@@ -148,14 +153,6 @@ cat "$pure_c_out"
   jsoncolor_prod_with_level_fields_build \
   jsoncolor_prod_levelf_kvfmt \
   jsoncolor_prod_with_levelf_kvfmt
-
-printf '\n== gobencher C/Lua smoke tests ==\n'
-tmpcache="$(mktemp -d "$scratch/go-cache.XXXXXX")"
-(
-    trap 'rm -rf "$tmpcache"' EXIT
-    cd "$repo_root/gobencher"
-    GOCACHE="$tmpcache" "$repo_root/scripts/local-go.sh" test ./benchmark -run '^Test(C(LoggerWithPrepared|LoggerPublicWrites|CPublicPreparedParityFixed|CProductionPreparedOutputParity)|CKVFmt(Fixed|Production)OutputParity|LuaPreparedBenchmarkBridgeMatchesRawRun|LuaPreparedTableBenchmarkBridgeMatchesRawRun)$' -count=1
-)
 
 printf '\n== Lua regression gate ==\n'
 run_go_bench 'Benchmark(ProductionCompare|FixedCompare|LuaTableForm)' "$lua_out"

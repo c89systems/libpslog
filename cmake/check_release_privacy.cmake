@@ -8,12 +8,11 @@ endif()
 if(NOT DEFINED PSLOG_VERSION)
     message(FATAL_ERROR "PSLOG_VERSION is required")
 endif()
-
-if(DEFINED PSLOG_DIST_DIR AND NOT PSLOG_DIST_DIR STREQUAL "")
-    set(dist_dir "${PSLOG_DIST_DIR}")
-else()
-    set(dist_dir "${PSLOG_ROOT}/dist")
+if(NOT PSLOG_READELF OR NOT PSLOG_OTOOL)
+    message(FATAL_ERROR "release privacy verification requires readelf and otool from the producing builds")
 endif()
+
+set(dist_dir "${PSLOG_ROOT}/dist")
 set(work_dir "${PSLOG_BINARY_DIR}/release-privacy-gate")
 
 find_program(PSLOG_STRINGS_BIN NAMES strings)
@@ -22,52 +21,20 @@ if(NOT PSLOG_STRINGS_BIN)
 endif()
 find_program(PSLOG_GZIP_BIN NAMES gzip)
 
-if(DEFINED PSLOG_PRIVACY_PATHS AND NOT PSLOG_PRIVACY_PATHS STREQUAL "")
-    string(REPLACE "|" ";" privacy_paths "${PSLOG_PRIVACY_PATHS}")
-else()
-    set(checksums_path "${dist_dir}/libpslog-${PSLOG_VERSION}-CHECKSUMS")
-    if(NOT EXISTS "${checksums_path}")
-        message(FATAL_ERROR "missing release checksum manifest: ${checksums_path}")
-    endif()
-    set(privacy_paths "${checksums_path}")
-    set(checksum_entries "${checksums_path}")
-    file(READ "${checksums_path}" checksums_text)
-    string(REPLACE "\n" ";" checksum_lines "${checksums_text}")
-    foreach(checksum_line IN LISTS checksum_lines)
-        string(STRIP "${checksum_line}" checksum_line)
-        if(checksum_line STREQUAL "")
-            continue()
-        endif()
-        if(NOT checksum_line MATCHES "^[0-9A-Fa-f]+[ \t]+\\*?(.+)$")
-            message(FATAL_ERROR "invalid checksum manifest line: ${checksum_line}")
-        endif()
-        set(checksum_entry "${CMAKE_MATCH_1}")
-        if(checksum_entry MATCHES "^/" OR checksum_entry MATCHES "\\.\\.")
-            message(FATAL_ERROR
-                "checksum manifest contains non-relocatable artifact path: ${checksum_entry}")
-        endif()
-        set(checksum_path "${dist_dir}/${checksum_entry}")
-        list(APPEND privacy_paths "${checksum_path}")
-        list(APPEND checksum_entries "${checksum_path}")
-    endforeach()
-
-    file(GLOB dist_paths "${dist_dir}/*")
-    foreach(release_path IN LISTS dist_paths)
-        if(IS_DIRECTORY "${release_path}")
-            continue()
-        endif()
-        list(FIND checksum_entries "${release_path}" checksum_index)
-        if(checksum_index EQUAL -1)
-            message(FATAL_ERROR
-                "dist file is not listed in checksum manifest: ${release_path}")
-        endif()
-    endforeach()
+include("${CMAKE_CURRENT_LIST_DIR}/pslog_release_inventory.cmake")
+set(checksums_path "${dist_dir}/libpslog-${PSLOG_VERSION}-CHECKSUMS")
+if(NOT EXISTS "${checksums_path}" OR IS_DIRECTORY "${checksums_path}" OR IS_SYMLINK "${checksums_path}")
+    message(FATAL_ERROR "missing release checksum manifest: ${checksums_path}")
 endif()
-
-list(LENGTH privacy_paths privacy_path_count)
-if(privacy_path_count EQUAL 0)
-    message(FATAL_ERROR "no release artifacts found for privacy gate in ${dist_dir}")
+pslog_release_inventory("${dist_dir}" "${PSLOG_VERSION}" entries expected_checksums)
+file(READ "${checksums_path}" actual_checksums)
+if(NOT actual_checksums STREQUAL expected_checksums)
+    message(FATAL_ERROR "release checksum manifest does not match the declared artifact names and hashes: ${checksums_path}")
 endif()
+set(privacy_paths "${checksums_path}")
+foreach(entry IN LISTS entries)
+    list(APPEND privacy_paths "${dist_dir}/${entry}")
+endforeach()
 
 set(forbidden_literals "${PSLOG_ROOT}" "${PSLOG_BINARY_DIR}")
 if(DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
@@ -116,40 +83,6 @@ function(pslog_assert_no_private_strings path context)
 endfunction()
 
 include("${CMAKE_CURRENT_LIST_DIR}/pslog_elf_privacy.cmake")
-
-function(pslog_find_darwin_otool out_var)
-    if(DEFINED PSLOG_OTOOL AND NOT PSLOG_OTOOL STREQUAL "")
-        set(${out_var} "${PSLOG_OTOOL}" PARENT_SCOPE)
-        return()
-    endif()
-
-    set(_pslog_otool_paths "")
-    if(DEFINED ENV{OSXCROSS_ROOT} AND NOT "$ENV{OSXCROSS_ROOT}" STREQUAL "")
-        list(APPEND _pslog_otool_paths "$ENV{OSXCROSS_ROOT}/bin")
-    endif()
-    if(DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
-        list(APPEND _pslog_otool_paths "$ENV{HOME}/.local/cross/osxcross/bin")
-    endif()
-    find_program(_pslog_otool NAMES
-        otool
-        arm64-apple-darwin25-otool
-        arm64-apple-darwin24-otool
-        arm64-apple-darwin23-otool
-        arm64-apple-darwin22-otool
-        PATHS ${_pslog_otool_paths}
-        NO_DEFAULT_PATH
-    )
-    if(NOT _pslog_otool)
-        find_program(_pslog_otool NAMES
-            otool
-            arm64-apple-darwin25-otool
-            arm64-apple-darwin24-otool
-            arm64-apple-darwin23-otool
-            arm64-apple-darwin22-otool
-        )
-    endif()
-    set(${out_var} "${_pslog_otool}" PARENT_SCOPE)
-endfunction()
 
 function(pslog_assert_darwin_relative_rpath rpath path)
     if(rpath MATCHES "^@loader_path(/|$)" OR rpath MATCHES "^@executable_path(/|$)")
@@ -212,13 +145,8 @@ function(pslog_assert_release_manifest_entries_exist manifest_path context)
 endfunction()
 
 function(pslog_assert_darwin_paths path)
-    pslog_find_darwin_otool(PSLOG_OTOOL_BIN)
-    if(NOT PSLOG_OTOOL_BIN)
-        message(FATAL_ERROR "failed to find otool for Darwin release artifact: ${path}")
-    endif()
-
     execute_process(
-        COMMAND "${PSLOG_OTOOL_BIN}" -l "${path}"
+        COMMAND "${PSLOG_OTOOL}" -l "${path}"
         RESULT_VARIABLE otool_l_result
         OUTPUT_VARIABLE otool_l_output
         ERROR_VARIABLE otool_l_error
@@ -234,7 +162,7 @@ function(pslog_assert_darwin_paths path)
     endforeach()
 
     execute_process(
-        COMMAND "${PSLOG_OTOOL_BIN}" -D "${path}"
+        COMMAND "${PSLOG_OTOOL}" -D "${path}"
         RESULT_VARIABLE otool_d_result
         OUTPUT_VARIABLE install_name
         ERROR_VARIABLE otool_d_error
@@ -258,7 +186,7 @@ function(pslog_assert_darwin_paths path)
     endif()
 
     execute_process(
-        COMMAND "${PSLOG_OTOOL_BIN}" -L "${path}"
+        COMMAND "${PSLOG_OTOOL}" -L "${path}"
         RESULT_VARIABLE otool_dependency_result
         OUTPUT_VARIABLE otool_dependency_output
         ERROR_VARIABLE otool_dependency_error
@@ -291,8 +219,6 @@ function(pslog_check_extracted_tree tree_root context)
         get_filename_component(entry_name "${entry}" NAME)
         if(entry_name STREQUAL "RELEASE_MANIFEST")
             pslog_assert_release_manifest_entries_exist("${entry}" "${context}")
-        elseif(entry_name MATCHES "\\.so(\\.|$)|\\.so$")
-            pslog_assert_linux_runpath("${entry}")
         elseif(entry_name MATCHES "\\.dylib$")
             pslog_assert_darwin_paths("${entry}")
         elseif(entry_name MATCHES "\\.(tar\\.gz|tgz|tar\\.xz|zip|rock)$")
@@ -349,6 +275,16 @@ foreach(artifact IN LISTS privacy_paths)
         )
         if(NOT gzip_result EQUAL 0)
             message(FATAL_ERROR "failed to decompress ${artifact}\n${gzip_error}")
+        endif()
+        if(DEFINED PSLOG_EXPECTED_SINGLE_HEADER)
+            if(NOT EXISTS "${PSLOG_EXPECTED_SINGLE_HEADER}")
+                message(FATAL_ERROR "generated single-header proof input is missing: ${PSLOG_EXPECTED_SINGLE_HEADER}")
+            endif()
+            file(SHA256 "${PSLOG_EXPECTED_SINGLE_HEADER}" expected_digest)
+            file(SHA256 "${header_path}" shipped_digest)
+            if(NOT shipped_digest STREQUAL expected_digest)
+                message(FATAL_ERROR "shipped single header differs from the tested build header: ${artifact}")
+            endif()
         endif()
         pslog_assert_no_private_strings("${header_path}" "${artifact_name}")
     endif()

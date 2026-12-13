@@ -15,7 +15,18 @@ set(source_root "${extract_root}/libpslog-${PSLOG_VERSION}")
 set(source_build "${test_root}/build")
 set(source_package_archive_glob "${source_root}/dist/libpslog-${PSLOG_VERSION}-*.tar.gz")
 
-file(REMOVE "${source_archive}")
+if(NOT "$ENV{PSLOG_VERSION_OVERRIDE}" STREQUAL "")
+    # A standalone build may regenerate after leaving the candidate environment.
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=PSLOG_VERSION_OVERRIDE
+        "${CMAKE_COMMAND}" --build "${PSLOG_BINARY_DIR}" --target rebuild_cache
+        COMMAND_ERROR_IS_FATAL ANY)
+    file(STRINGS "${PSLOG_BINARY_DIR}/generated/include/pslog_version.h"
+        candidate_version_line REGEX "^#define PSLOG_VERSION_STRING ")
+    if(NOT candidate_version_line STREQUAL "#define PSLOG_VERSION_STRING \"${PSLOG_VERSION}\"")
+        message(FATAL_ERROR "CMake regeneration changed candidate version ${PSLOG_VERSION}: ${candidate_version_line}")
+    endif()
+endif()
+
 execute_process(
     COMMAND "${CMAKE_COMMAND}" --build "${PSLOG_BINARY_DIR}" --target package-source
     RESULT_VARIABLE package_source_result
@@ -50,9 +61,14 @@ if(NOT archive_version STREQUAL "${PSLOG_VERSION}")
     message(FATAL_ERROR
         "source archive VERSION does not match package version: ${archive_version} != ${PSLOG_VERSION}")
 endif()
+include("${PSLOG_ROOT}/tests/check_documentation_links.cmake")
+foreach(page README.md bench/README.md gobencher/README.md lua/README.md)
+    pslog_check_documentation_links("${source_root}" "${source_root}/${page}")
+endforeach()
 
 set(configure_command
     "${CMAKE_COMMAND}" -S "${source_root}" -B "${source_build}"
+    -G Ninja
     -DCMAKE_BUILD_TYPE=Release
     -DPSLOG_BUILD_BENCHMARKS=OFF
     -DPSLOG_BUILD_FUZZ=OFF
@@ -86,8 +102,8 @@ set(generated_version_header "${source_build}/generated/include/pslog_version.h"
 if(NOT EXISTS "${generated_version_header}")
     message(FATAL_ERROR "extracted source configure did not generate pslog_version.h")
 endif()
-file(READ "${generated_version_header}" generated_version_header_text)
-if(NOT generated_version_header_text MATCHES "#define PSLOG_VERSION_STRING \"${PSLOG_VERSION}\"")
+file(STRINGS "${generated_version_header}" generated_version_line REGEX "^#define PSLOG_VERSION_STRING ")
+if(NOT generated_version_line STREQUAL "#define PSLOG_VERSION_STRING \"${PSLOG_VERSION}\"")
     message(FATAL_ERROR
         "generated version header does not match source archive VERSION ${PSLOG_VERSION}")
 endif()
@@ -168,7 +184,8 @@ foreach(metadata_file IN ITEMS
 endforeach()
 
 file(READ "${source_pkg_config}" source_pkg_config_text)
-if(NOT source_pkg_config_text MATCHES "Version: ${PSLOG_VERSION}")
+string(FIND "${source_pkg_config_text}" "\nVersion: ${PSLOG_VERSION}\n" pkg_config_version_offset)
+if(pkg_config_version_offset LESS 0)
     message(FATAL_ERROR "pkg-config metadata version does not match source archive VERSION")
 endif()
 if(NOT source_pkg_config_text MATCHES "prefix=\\$\\{pcfiledir\\}/\\.\\./\\.\\.")
@@ -183,8 +200,8 @@ if(NOT source_cmake_config_text MATCHES "get_filename_component\\(_PSLOG_PREFIX"
     message(FATAL_ERROR "CMake metadata is not relocatable from its package directory")
 endif()
 
-file(READ "${source_cmake_version}" source_cmake_version_text)
-if(NOT source_cmake_version_text MATCHES "set\\(PACKAGE_VERSION \"${PSLOG_VERSION}\"\\)")
+file(STRINGS "${source_cmake_version}" source_cmake_version_line REGEX "^set\\(PACKAGE_VERSION ")
+if(NOT source_cmake_version_line STREQUAL "set(PACKAGE_VERSION \"${PSLOG_VERSION}\")")
     message(FATAL_ERROR "CMake package version does not match source archive VERSION")
 endif()
 

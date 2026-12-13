@@ -7,6 +7,9 @@ tree=${3:?tree required}
 compiler=${4:?compiler required}
 stage="$repo_root/build/lua-rock-source"
 mkdir -p "$stage/include" "$stage/lua/src" "$stage/lua/pslog"
+TMPDIR=$(mktemp -d "$repo_root/build/lua-rock-build.XXXXXXXX")
+export TMPDIR
+trap 'rm -rf -- "$TMPDIR"' EXIT
 cp "$repo_root/include/pslog_lua.h" "$stage/include/"
 cp "$repo_root/lua/src/pslog_lua.c" "$stage/lua/src/"
 cp "$repo_root/lua/pslog/init.lua" "$stage/lua/pslog/"

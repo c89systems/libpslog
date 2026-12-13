@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <pslog_lua.h>
+#include <stdio.h>
 #include <string.h>
 
 /* The staged Lua runtime uses 64-bit integers, including C89 consumers. */
@@ -26,11 +27,19 @@ int main(void) {
   luaL_openlibs(L);
   luaL_requiref(L, "pslog.core", luaopen_pslog_core, 1);
   lua_pop(L, 1);
-  if (luaL_dostring(
-          L, "native=require('pslog.core').new_logger({output='stdout'}); "
-             "bound=require('pslog.core').new_logger({output=function(_) "
-             "error('unexpected callback') end})") != LUA_OK)
+  if (luaL_dostring(L, "local pslog = require('pslog'); "
+                       "local chunks = {}; "
+                       "local log = pslog.new_json({output=function(chunk) "
+                       "chunks[#chunks+1]=chunk end}); "
+                       "log:info('installed facade'); assert(log:close()); "
+                       "assert(table.concat(chunks):find('\"msg\":\"installed "
+                       "facade\"', 1, true)); "
+                       "native = pslog.new({output='stdout'}); "
+                       "bound = pslog.new({output=function(_) "
+                       "error('unexpected callback') end})") != LUA_OK) {
+    fprintf(stderr, "installed Lua facade: %s\n", lua_tostring(L, -1));
     goto done;
+  }
   memset(&view, 0, sizeof(view));
   view.size = sizeof(view);
   view.abi_version = PSLOG_LUA_INTEROP_ABI_VERSION;

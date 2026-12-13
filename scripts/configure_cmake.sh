@@ -38,7 +38,7 @@ host_target() {
 preset_target() {
     case "$1" in
         debug|debug-lua|host|coverage|profile|format) host_target ;;
-        x86_64-linux-gnu-release|valgrind|fuzz) printf '%s\n' x86_64-linux-gnu ;;
+        x86_64-linux-gnu-release|fuzz) printf '%s\n' x86_64-linux-gnu ;;
         x86_64-linux-musl-release) printf '%s\n' x86_64-linux-musl ;;
         aarch64-linux-gnu-release) printf '%s\n' aarch64-linux-gnu ;;
         aarch64-linux-musl-release) printf '%s\n' aarch64-linux-musl ;;
@@ -172,6 +172,43 @@ else
     die 'use --preset PRESET or --source DIR --build DIR --target TARGET'
 fi
 
+# Cache invalidation and configuration both own the same build path.
+[[ "$build_dir" == "$repo_root"/build/* ]] || die 'build directory must be under build/ in this checkout'
+relative_build=${build_dir#"$repo_root"/build/}
+case "/$relative_build/" in *'/../'*|*'/./'*|*'//'*) die 'use a normalized build directory path' ;; esac
+path="$repo_root/build"
+IFS=/ read -ra build_parts <<<"$relative_build"
+[[ ! -L "$path" ]] || die "refusing a redirected build directory: $path"
+for part in "${build_parts[@]}"; do
+    path="$path/$part"
+    [[ ! -L "$path" ]] || die "refusing a redirected build directory: $path"
+done
+source_dir=$(CDPATH= cd -- "$source_dir" && pwd -P)
+case "$source_dir" in "$repo_root"|"$repo_root"/cmake/lua) ;; *)
+    die "source must be this checkout or its Lua runtime project: $source_dir" ;;
+esac
+for arg in "${cmake_args[@]}"; do
+    case "$arg" in -D*|-U*) ;; *) die "only CMake cache definitions may follow --: $arg" ;; esac
+done
+cd "$repo_root"
+
+if [[ "$target" == arm64-apple-darwin ]]; then
+    pin=
+    if [[ -f "$build_dir/CMakeCache.txt" ]]; then
+        pin=$(cache_variable "$build_dir/CMakeCache.txt" CPKT_OSXCROSS_HOST)
+    fi
+    for arg in "${cmake_args[@]}"; do
+        case "$arg" in
+            -DCPKT_OSXCROSS_HOST=*|-DCPKT_OSXCROSS_HOST:STRING=*) pin=${arg#*=} ;;
+            -UCPKT_OSXCROSS_HOST) pin= ;;
+        esac
+    done
+    if [[ -n "$pin" ]]; then
+        export CPKT_OSXCROSS_HOST="$pin"
+        cmake_args=("-DCPKT_OSXCROSS_HOST:STRING=$pin" "${cmake_args[@]}")
+    fi
+fi
+
 if [[ "$host_build" == true && $(uname -s) == Linux ]]; then
     if host_compiler_override_requested; then
         desired_host_override=true
@@ -202,22 +239,28 @@ elif [[ "$target" != none ]]; then
         "$repo_root/scripts/cpkt-toolchains.sh" ensure "$target"
     fi
     if stale_cache "$build_dir/CMakeCache.txt" "$cache_target" "$direct_toolchain"; then
+        # A wrapper change invalidates compiler probes, not the SDK's minimum OS.
+        if [[ "$target" == arm64-apple-darwin ]]; then
+            minimum=$(cache_variable "$build_dir/CMakeCache.txt" PSLOG_MACOS_DEPLOYMENT_TARGET)
+            if [[ -n "$minimum" ]]; then
+                cmake_args=("-DPSLOG_MACOS_DEPLOYMENT_TARGET:STRING=$minimum" "${cmake_args[@]}")
+            fi
+        fi
         printf 'configure_cmake: discarding stale compiler state in %s\n' "$build_dir" >&2
         cmake -E rm -f "$build_dir/CMakeCache.txt"
         cmake -E rm -rf "$build_dir/CMakeFiles"
     fi
 fi
 
+# Make exports its selection even when clearing a previously cached candidate.
+# Put it before caller arguments so an explicit -D still wins.
+if [[ "$source_dir" == "$repo_root" && -v PSLOG_VERSION_OVERRIDE ]]; then
+    cmake_args=("-DPSLOG_VERSION_OVERRIDE:STRING=$PSLOG_VERSION_OVERRIDE" "${cmake_args[@]}")
+fi
 if [[ -n "$preset" ]]; then
-    if [[ -n ${cmake_args[@]+present} ]]; then
-        exec cmake --preset "$preset" "${cmake_args[@]}"
-    fi
-    exec cmake --preset "$preset"
+    exec cmake --preset "$preset" "${cmake_args[@]}"
 fi
 if [[ -n "$direct_toolchain" ]]; then
     cmake_args+=("-DCMAKE_TOOLCHAIN_FILE=$direct_toolchain")
 fi
-if [[ -n ${cmake_args[@]+present} ]]; then
-    exec cmake -S "$source_dir" -B "$build_dir" "${cmake_args[@]}"
-fi
-exec cmake -S "$source_dir" -B "$build_dir"
+exec cmake -S "$source_dir" -B "$build_dir" "${cmake_args[@]}"

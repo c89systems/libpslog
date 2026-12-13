@@ -1,5 +1,4 @@
 dist/ export-ignore
 build/ export-ignore
-performance-logs/ export-ignore
-demo.gif export-ignore
-elevatorpitch.gif export-ignore
+performance-logs/*.txt export-ignore
+performance-logs/baselines/ export-ignore
