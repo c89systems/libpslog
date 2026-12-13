@@ -16,7 +16,12 @@ if(PSLOG_OSX_DEPLOYMENT_TARGET)
         "-DCMAKE_OSX_DEPLOYMENT_TARGET=${PSLOG_OSX_DEPLOYMENT_TARGET}")
 endif()
 if(PSLOG_TARGET_ID STREQUAL "arm64-apple-darwin" AND PSLOG_CROSSCOMPILING)
-    set(consumer_environment "${CMAKE_COMMAND}" -E env "OSXCROSS_SDKROOT=${osx_sysroot}")
+    get_filename_component(bin_dir "${PSLOG_C_COMPILER}" DIRECTORY)
+    get_filename_component(osxcross_root "${bin_dir}" DIRECTORY)
+    get_filename_component(wrapper "${PSLOG_C_COMPILER}" NAME)
+    string(REGEX REPLACE "-clang$" "" prefix "${wrapper}")
+    set(consumer_environment "${CMAKE_COMMAND}" -E env "OSXCROSS_SDKROOT=${osx_sysroot}"
+        "OSXCROSS_ROOT=${osxcross_root}" "CPKT_OSXCROSS_HOST=${prefix}")
     list(APPEND osx_configure_args
         "-DPSLOG_MACOS_DEPLOYMENT_TARGET=${PSLOG_OSX_DEPLOYMENT_TARGET}")
 endif()

@@ -192,6 +192,23 @@ for arg in "${cmake_args[@]}"; do
 done
 cd "$repo_root"
 
+if [[ "$target" == arm64-apple-darwin ]]; then
+    pin=
+    if [[ -f "$build_dir/CMakeCache.txt" ]]; then
+        pin=$(cache_variable "$build_dir/CMakeCache.txt" CPKT_OSXCROSS_HOST)
+    fi
+    for arg in "${cmake_args[@]}"; do
+        case "$arg" in
+            -DCPKT_OSXCROSS_HOST=*|-DCPKT_OSXCROSS_HOST:STRING=*) pin=${arg#*=} ;;
+            -UCPKT_OSXCROSS_HOST) pin= ;;
+        esac
+    done
+    if [[ -n "$pin" ]]; then
+        export CPKT_OSXCROSS_HOST="$pin"
+        cmake_args=("-DCPKT_OSXCROSS_HOST:STRING=$pin" "${cmake_args[@]}")
+    fi
+fi
+
 if [[ "$host_build" == true && $(uname -s) == Linux ]]; then
     if host_compiler_override_requested; then
         desired_host_override=true

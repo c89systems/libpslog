@@ -854,6 +854,12 @@ add_custom_target(invalidate-release-checksums
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/package_checksums.cmake
     VERBATIM
 )
+if(CMAKE_CROSSCOMPILING AND PSLOG_TARGET_ID STREQUAL "arm64-apple-darwin")
+    add_custom_target(darwin-preflight
+        COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/preflight_darwin.sh" "${CMAKE_CURRENT_BINARY_DIR}"
+        VERBATIM)
+    add_dependencies(invalidate-release-checksums darwin-preflight)
+endif()
 foreach(producer package-archive package-single-header package-source)
     add_dependencies(${producer} invalidate-release-checksums)
 endforeach()

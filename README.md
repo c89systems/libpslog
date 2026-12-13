@@ -436,6 +436,12 @@ Inspect the latest completed report with:
 column -t -s $'\t' build/release-timings.tsv
 ```
 
+The matrix runs Darwin first. Its CMake packaging target rediscovers the
+configured compiler, linker and SDK and runs the compile/link smoke check
+before invalidating checksums or staging files. Direct Darwin archive builds
+run the same check. A nonempty CMake cache entry for `CPKT_OSXCROSS_HOST`
+takes precedence over the environment. Use `-UCPKT_OSXCROSS_HOST` to clear it.
+
 The matrix builds each SDK with its target release preset and tests the
 extracted archive. The native glibc SDK uses the `x86_64-linux-gnu-release`
 preset. Keep developer flags in the separate `host` preset. Linux tests
