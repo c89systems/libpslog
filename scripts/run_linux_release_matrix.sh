@@ -6,6 +6,7 @@ source "$repo_root/scripts/require-host-bash.sh"
 bash "$repo_root/scripts/require-release-compiler.sh"
 cd "$repo_root"
 export CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL:-2}
+export PSLOG_VERSION_OVERRIDE=${PSLOG_VERSION_OVERRIDE:-}
 export LUA_ROCKS=${LUA_ROCKS:-luarocks}
 
 mapfile -t targets < cmake/release-targets.txt
