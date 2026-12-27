@@ -101,6 +101,7 @@ struct short_write_memory_sink {
   char *data;
   size_t len;
   size_t max_write;
+  size_t largest_request;
   int writes;
 };
 
@@ -243,6 +244,9 @@ static int short_write_memory_sink_write(void *userdata, const char *data,
 
   sink = (struct short_write_memory_sink *)userdata;
   sink->writes += 1;
+  if (len > sink->largest_request) {
+    sink->largest_request = len;
+  }
   if (sink->len >= TEST_CAPTURE_CAPACITY - 1u) {
     if (written != NULL) {
       *written = 0u;
@@ -1245,6 +1249,27 @@ static int test_finite_float_formatting(void) {
   TEST_ASSERT(contains_text(sink.data, expected_negzero));
 
   log->destroy(log);
+  return 0;
+}
+
+static int test_integer_rendering(void) {
+  pslog_buffer buffer;
+  char expected[32];
+  int value;
+
+  pslog_buffer_init(&buffer, NULL, 0u);
+  for (value = 0; value <= 10000; ++value) {
+    buffer.len = 0u;
+    pslog_buffer_append_signed(&buffer, -value);
+    pslog_buffer_append_char(&buffer, '/');
+    pslog_buffer_append_unsigned(&buffer, (pslog_uint64)value);
+    pslog_buffer_append_char(&buffer, '/');
+    pslog_buffer_append_signed(&buffer, value);
+    sprintf(expected, "%d/%d/%d", -value, value, value);
+    TEST_ASSERT(buffer.len == strlen(expected));
+    TEST_ASSERT(strcmp(buffer.data, expected) == 0);
+  }
+  pslog_buffer_destroy(&buffer);
   return 0;
 }
 
@@ -5783,6 +5808,7 @@ static int test_short_write_retries_chunked_line(void) {
   log->info(log, "chunked", &field, 1u);
   log->destroy(log);
 
+  TEST_ASSERT(sink.largest_request == config.line_buffer_capacity);
   TEST_ASSERT(contains_text(sink.data, "\"msg\":\"chunked\""));
   TEST_ASSERT(contains_text(sink.data, "\"payload\":\""));
   TEST_ASSERT(contains_text(sink.data, payload));
@@ -6510,6 +6536,9 @@ static int run_all_tests(void) {
     return 1;
   }
   if (run_test(test_finite_float_formatting) != 0) {
+    return 1;
+  }
+  if (run_test(test_integer_rendering) != 0) {
     return 1;
   }
   if (run_test(test_integer_field_extremes) != 0) {

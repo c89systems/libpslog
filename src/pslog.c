@@ -198,9 +198,6 @@ static void pslog_append_json_color_string(pslog_buffer *buffer,
                                            size_t suffix_len);
 static void pslog_build_json_color_literals(pslog_shared_state *shared);
 static void pslog_build_console_literals(pslog_shared_state *shared);
-static size_t pslog_write_output_locked(pslog_shared_state *shared,
-                                        const char *data, size_t len,
-                                        size_t chunk_capacity);
 
 #if defined(PSLOG_TEST_HOOKS)
 static pslog_test_allocator_stats pslog_test_alloc_stats;
@@ -2186,7 +2183,6 @@ void pslog_buffer_init(pslog_buffer *buffer, pslog_shared_state *shared,
     normalized_capacity = PSLOG_DEFAULT_LINE_BUFFER_CAPACITY;
   }
   buffer->capacity = normalized_capacity;
-  buffer->chunk_capacity = normalized_capacity;
   buffer->output_locked = 0;
   buffer->heap_owned = 0;
   buffer->data = buffer->inline_data;
@@ -2203,7 +2199,6 @@ void pslog_buffer_init(pslog_buffer *buffer, pslog_shared_state *shared,
     } else {
       buffer->data = buffer->inline_data;
       buffer->capacity = sizeof(buffer->inline_data) - 1u;
-      buffer->chunk_capacity = PSLOG_DEFAULT_LINE_BUFFER_CAPACITY;
     }
   }
   buffer->len = 0u;
@@ -2224,6 +2219,11 @@ int pslog_buffer_reserve(pslog_buffer *buffer, size_t min_capacity) {
   }
   if (min_capacity <= buffer->capacity) {
     return 0;
+  }
+  /* Output buffers stream at their configured capacity. Only detached
+   * buffers used to build strings can grow. */
+  if (buffer->shared != NULL) {
+    return -1;
   }
   new_capacity = buffer->capacity != 0u ? buffer->capacity : 1u;
   while (new_capacity < min_capacity) {
@@ -2279,7 +2279,6 @@ void pslog_buffer_destroy(pslog_buffer *buffer) {
   buffer->budget = NULL;
   buffer->data = buffer->inline_data;
   buffer->capacity = sizeof(buffer->inline_data) - 1u;
-  buffer->chunk_capacity = PSLOG_DEFAULT_LINE_BUFFER_CAPACITY;
   buffer->output_locked = 0;
   buffer->heap_owned = 0;
   buffer->len = 0u;
@@ -2645,7 +2644,8 @@ void pslog_buffer_append_bytes_hex(pslog_buffer *buffer,
   }
 }
 
-void pslog_buffer_append_signed(pslog_buffer *buffer, pslog_int64 value) {
+static void pslog_buffer_append_integer(pslog_buffer *buffer,
+                                        pslog_uint64 magnitude, int negative) {
   static const char digit_pairs[] = "00010203040506070809"
                                     "10111213141516171819"
                                     "20212223242526272829"
@@ -2658,16 +2658,29 @@ void pslog_buffer_append_signed(pslog_buffer *buffer, pslog_int64 value) {
                                     "90919293949596979899";
   char tmp[32];
   char *cursor;
-  pslog_uint64 magnitude;
-  int negative;
 
-  cursor = tmp + sizeof(tmp);
-  negative = value < (pslog_int64)0 ? 1 : 0;
-  if (negative) {
-    magnitude = (pslog_uint64)(-(value + (pslog_int64)1)) + (pslog_uint64)1;
-  } else {
-    magnitude = (pslog_uint64)value;
+  /* Write short positive values straight into the current chunk. */
+  if (!negative && magnitude < 10000u && buffer->capacity - buffer->len >= 4u) {
+    unsigned int value = (unsigned int)magnitude;
+    unsigned int high = value / 100u;
+    cursor = buffer->data + buffer->len;
+    if (high >= 10u) {
+      memcpy(cursor, digit_pairs + high * 2u, 2u);
+      cursor += 2;
+    } else if (high != 0u) {
+      *cursor++ = (char)('0' + high);
+    }
+    if (value >= 10u) {
+      memcpy(cursor, digit_pairs + (value % 100u) * 2u, 2u);
+      cursor += 2;
+    } else {
+      *cursor++ = (char)('0' + value);
+    }
+    *cursor = '\0';
+    buffer->len = (size_t)(cursor - buffer->data);
+    return;
   }
+  cursor = tmp + sizeof(tmp);
   while (magnitude >= (pslog_uint64)100) {
     size_t pair_index;
 
@@ -2696,43 +2709,16 @@ void pslog_buffer_append_signed(pslog_buffer *buffer, pslog_int64 value) {
                              (size_t)((tmp + sizeof(tmp)) - cursor));
 }
 
-void pslog_buffer_append_unsigned(pslog_buffer *buffer, pslog_uint64 value) {
-  static const char digit_pairs[] = "00010203040506070809"
-                                    "10111213141516171819"
-                                    "20212223242526272829"
-                                    "30313233343536373839"
-                                    "40414243444546474849"
-                                    "50515253545556575859"
-                                    "60616263646566676869"
-                                    "70717273747576777879"
-                                    "80818283848586878889"
-                                    "90919293949596979899";
-  char tmp[32];
-  char *cursor;
-
-  cursor = tmp + sizeof(tmp);
-  while (value >= (pslog_uint64)100) {
-    size_t pair_index;
-
-    pair_index = (size_t)((value % (pslog_uint64)100) * (pslog_uint64)2);
-    value /= (pslog_uint64)100;
-    cursor -= 2;
-    cursor[0] = digit_pairs[pair_index];
-    cursor[1] = digit_pairs[pair_index + 1u];
-  }
-  if (value < (pslog_uint64)10) {
-    --cursor;
-    *cursor = (char)('0' + (int)value);
+void pslog_buffer_append_signed(pslog_buffer *buffer, pslog_int64 value) {
+  if (value < 0) {
+    pslog_buffer_append_integer(buffer, (pslog_uint64)(-(value + 1)) + 1u, 1);
   } else {
-    size_t pair_index;
-
-    pair_index = (size_t)(value * (pslog_uint64)2);
-    cursor -= 2;
-    cursor[0] = digit_pairs[pair_index];
-    cursor[1] = digit_pairs[pair_index + 1u];
+    pslog_buffer_append_integer(buffer, (pslog_uint64)value, 0);
   }
-  PSLOG_BUFFER_APPEND_N_FAST(buffer, cursor,
-                             (size_t)((tmp + sizeof(tmp)) - cursor));
+}
+
+void pslog_buffer_append_unsigned(pslog_buffer *buffer, pslog_uint64 value) {
+  pslog_buffer_append_integer(buffer, value, 0);
 }
 
 void pslog_normalize_decimal_separator(char *text, size_t len) {
@@ -2992,10 +2978,6 @@ void pslog_buffer_append_duration(pslog_buffer *buffer,
   }
 }
 
-void pslog_buffer_finish_line(pslog_buffer *buffer) {
-  pslog_buffer_append_char(buffer, '\n');
-}
-
 void *pslog_memdup_local(const void *src, size_t len) {
   void *dst;
 
@@ -3078,59 +3060,43 @@ int pslog_should_log(pslog_logger_impl *impl, pslog_level level) {
   return level >= threshold;
 }
 
-static size_t pslog_write_output_locked(pslog_shared_state *shared,
-                                        const char *data, size_t len,
-                                        size_t chunk_capacity) {
-  size_t offset;
-  size_t chunk_len;
+static void pslog_write_output_locked(const pslog_buffer *buffer) {
+  pslog_shared_state *shared = buffer->shared;
+  const char *data = buffer->data;
+  size_t remaining = buffer->len;
   size_t written;
   int err;
 
-  if (shared == NULL || data == NULL || len == 0u || shared->closed ||
-      shared->output.write == NULL) {
-    return 0u;
+  if (shared->closed || shared->output.write == NULL) {
+    return;
   }
 
-  offset = 0u;
-  while (offset < len) {
-    chunk_len = len - offset;
-    if (chunk_capacity > 0u && chunk_len > chunk_capacity) {
-      chunk_len = chunk_capacity;
-    }
+  while (remaining > 0u) {
     written = 0u;
-    err = shared->output.write(shared->output.userdata, data + offset,
-                               chunk_len, &written);
-    if (written > chunk_len) {
-      written = chunk_len;
-    }
-    offset += written;
-    if (err != 0 || written == 0u) {
+    err = shared->output.write(shared->output.userdata, data, remaining,
+                               &written);
+    if (written >= remaining || err != 0 || written == 0u) {
       break;
     }
+    data += written;
+    remaining -= written;
   }
-  return offset;
 }
 
-void pslog_write_buffer(pslog_shared_state *shared, pslog_buffer *buffer) {
-  if (buffer == NULL || buffer->len == 0u) {
-    return;
-  }
-  if (shared == NULL) {
-    buffer->len = 0u;
-    if (buffer->data != NULL) {
-      buffer->data[0] = '\0';
-    }
-    return;
-  }
+/* Consume the line buffer. A previous chunk may already hold the output
+ * lock, which must cover the whole line including the final newline. */
+void pslog_buffer_finish_line(pslog_buffer *buffer) {
+  pslog_shared_state *shared = buffer->shared;
+
+  PSLOG_BUFFER_APPEND_CHAR_FAST(buffer, '\n');
   if (!buffer->output_locked) {
     pslog_output_lock(shared);
   }
-  (void)pslog_write_output_locked(shared, buffer->data, buffer->len,
-                                  buffer->chunk_capacity);
+  pslog_write_output_locked(buffer);
   pslog_output_unlock(shared);
-  buffer->output_locked = 0;
-  buffer->len = 0u;
-  buffer->data[0] = '\0';
+  if (buffer->heap_owned) {
+    pslog_buffer_destroy(buffer);
+  }
 }
 
 void pslog_buffer_flush(pslog_buffer *buffer) {
@@ -3166,8 +3132,7 @@ void pslog_buffer_flush(pslog_buffer *buffer) {
     buffer->data[0] = '\0';
     return;
   }
-  (void)pslog_write_output_locked(shared, buffer->data, buffer->len,
-                                  buffer->chunk_capacity);
+  pslog_write_output_locked(buffer);
   buffer->len = 0u;
   buffer->data[0] = '\0';
 }
@@ -3178,14 +3143,6 @@ void pslog_buffer_lock_output(pslog_buffer *buffer) {
   }
   pslog_output_lock(buffer->shared);
   buffer->output_locked = 1;
-}
-
-void pslog_buffer_unlock_output(pslog_buffer *buffer) {
-  if (buffer == NULL || buffer->shared == NULL || !buffer->output_locked) {
-    return;
-  }
-  pslog_output_unlock(buffer->shared);
-  buffer->output_locked = 0;
 }
 
 void pslog_append_timestamp(pslog_shared_state *shared, pslog_buffer *buffer) {

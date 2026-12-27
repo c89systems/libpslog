@@ -510,8 +510,6 @@ static void pslog_emit_json_plain(pslog_logger_impl *impl, pslog_level level,
 
   PSLOG_BUFFER_APPEND_CHAR_FAST(&buffer, '}');
   pslog_buffer_finish_line(&buffer);
-  pslog_write_buffer(impl->shared, &buffer);
-  pslog_buffer_destroy(&buffer);
 }
 
 static const char *pslog_json_level_field_literal(pslog_level level,
@@ -734,8 +732,6 @@ static void pslog_emit_json_color(pslog_logger_impl *impl, pslog_level level,
 
   PSLOG_BUFFER_APPEND_CHAR_FAST(&buffer, '}');
   pslog_buffer_finish_line(&buffer);
-  pslog_write_buffer(impl->shared, &buffer);
-  pslog_buffer_destroy(&buffer);
 }
 
 void pslog_emit_json(pslog_logger_impl *impl, pslog_level level,
@@ -861,8 +857,6 @@ void pslog_emit_json_kvfmt(pslog_logger_impl *impl, pslog_level level,
 
   PSLOG_BUFFER_APPEND_CHAR_FAST(&buffer, '}');
   pslog_buffer_finish_line(&buffer);
-  pslog_write_buffer(impl->shared, &buffer);
-  pslog_buffer_destroy(&buffer);
 }
 
 void pslog_append_json_field_prefix(pslog_shared_state *shared,

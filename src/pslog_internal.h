@@ -103,7 +103,6 @@ typedef struct pslog_buffer {
   char *data;
   size_t len;
   size_t capacity;
-  size_t chunk_capacity;
   int output_locked;
   int heap_owned;
   char inline_data[PSLOG_DEFAULT_LINE_BUFFER_CAPACITY + 1u];
@@ -278,7 +277,6 @@ void pslog_buffer_finish_line(pslog_buffer *buffer);
 void pslog_buffer_flush(pslog_buffer *buffer);
 int pslog_buffer_reserve(pslog_buffer *buffer, size_t min_capacity);
 void pslog_buffer_lock_output(pslog_buffer *buffer);
-void pslog_buffer_unlock_output(pslog_buffer *buffer);
 
 void *pslog_malloc_internal(size_t size);
 void *pslog_calloc_internal(size_t count, size_t size);
@@ -313,7 +311,6 @@ void pslog_emit_json_kvfmt(pslog_logger_impl *impl, pslog_level level,
 void pslog_append_json_field_prefix(pslog_shared_state *shared,
                                     pslog_buffer *buffer,
                                     const pslog_field *fields, size_t count);
-void pslog_write_buffer(pslog_shared_state *shared, pslog_buffer *buffer);
 void pslog_append_timestamp(pslog_shared_state *shared, pslog_buffer *buffer);
 void pslog_append_level_label(pslog_shared_state *shared, pslog_buffer *buffer,
                               pslog_level level);

@@ -285,9 +285,6 @@ void pslog_emit_console(pslog_logger_impl *impl, pslog_level level,
                          impl->shared->palette_reset_len,
                          impl->shared->color_enabled);
   pslog_buffer_finish_line(&buffer);
-  pslog_write_buffer(impl->shared, &buffer);
-  pslog_buffer_unlock_output(&buffer);
-  pslog_buffer_destroy(&buffer);
 }
 
 void pslog_emit_console_kvfmt(pslog_logger_impl *impl, pslog_level level,
@@ -336,9 +333,6 @@ void pslog_emit_console_kvfmt(pslog_logger_impl *impl, pslog_level level,
                          impl->shared->palette_reset_len,
                          impl->shared->color_enabled);
   pslog_buffer_finish_line(&buffer);
-  pslog_write_buffer(impl->shared, &buffer);
-  pslog_buffer_unlock_output(&buffer);
-  pslog_buffer_destroy(&buffer);
 }
 
 void pslog_append_console_field_prefix(pslog_shared_state *shared,
@@ -640,11 +634,12 @@ static void pslog_append_console_field_cached(pslog_shared_state *shared,
     PSLOG_BUFFER_APPEND_CHAR_FAST(buffer, ' ');
     PSLOG_BUFFER_APPEND_N_FAST(buffer, field->key, field->key_len);
     PSLOG_BUFFER_APPEND_CHAR_FAST(buffer, '=');
-    PSLOG_APPEND_CONSOLE_VALUE_RAW_FAST(buffer, field);
-    return;
-  }
-  prefix = pslog_resolve_console_prefix(shared, field);
-  if (prefix != NULL) {
+  } else {
+    prefix = pslog_resolve_console_prefix(shared, field);
+    if (prefix == NULL) {
+      PSLOG_APPEND_CONSOLE_FIELD_FALLBACK_FAST(shared, buffer, field);
+      return;
+    }
     if (buffer->capacity - buffer->len >= sizeof(prefix->prefix)) {
       /* A fixed-size copy includes the terminator. Only prefix_len bytes are
        * emitted. */
@@ -654,10 +649,8 @@ static void pslog_append_console_field_cached(pslog_shared_state *shared,
     } else {
       PSLOG_BUFFER_APPEND_N_FAST(buffer, prefix->prefix, prefix->prefix_len);
     }
-    PSLOG_APPEND_CONSOLE_VALUE_RAW_FAST(buffer, field);
-    return;
   }
-  PSLOG_APPEND_CONSOLE_FIELD_FALLBACK_FAST(shared, buffer, field);
+  PSLOG_APPEND_CONSOLE_VALUE_RAW_FAST(buffer, field);
 }
 
 static const char *pslog_console_field_value_color(pslog_shared_state *shared,
