@@ -20,6 +20,7 @@ typedef struct pslua_logger_ud {
   pslog_field *scratch_fields;
   size_t scratch_capacity;
   size_t retained_refs;
+  int has_borrowed_view;
   int closed;
   int collecting;
   pslua_callback_output *callback;
@@ -93,14 +94,20 @@ static int pslua_validate_ref_out(pslog_lua_logger_ref *out) {
   return out->abi_version == PSLOG_LUA_INTEROP_ABI_VERSION ? 0 : EPROTO;
 }
 
+static int pslua_lookup_logger(lua_State *L, int index, pslua_logger_ud **ud) {
+  if (L == NULL) {
+    return EINVAL;
+  }
+  *ud = pslua_test_logger(L, index);
+  if (*ud == NULL) {
+    return ENOTTY;
+  }
+  return (*ud)->log == NULL || (*ud)->closed ? ENOENT : 0;
+}
+
 int pslog_lua_is_logger(lua_State *L, int index) {
   pslua_logger_ud *ud;
-
-  if (L == NULL) {
-    return 0;
-  }
-  ud = pslua_test_logger(L, index);
-  return ud != NULL && ud->log != NULL && !ud->closed;
+  return pslua_lookup_logger(L, index, &ud) == 0;
 }
 
 int pslog_lua_check_logger(lua_State *L, int index,
@@ -112,16 +119,13 @@ int pslog_lua_check_logger(lua_State *L, int index,
   if (status != 0) {
     return status;
   }
-  if (L == NULL) {
-    return EINVAL;
+  status = pslua_lookup_logger(L, index, &ud);
+  if (status != 0) {
+    return status;
   }
-  ud = pslua_test_logger(L, index);
-  if (ud == NULL) {
-    return ENOTTY;
-  }
-  if (ud->log == NULL || ud->closed) {
-    return ENOENT;
-  }
+  /* A public view has no release operation and lives as long as the userdata.
+   */
+  ud->has_borrowed_view = 1;
   out->logger = ud->log;
   if (pslog_has_native_output(ud->log)) {
     out->flags = PSLOG_LUA_LOGGER_NATIVE_SINK;
@@ -131,7 +135,7 @@ int pslog_lua_check_logger(lua_State *L, int index,
 
 int pslog_lua_ref_logger(lua_State *L, int index, const pslog_field *fields,
                          size_t field_count, pslog_lua_logger_ref *out) {
-  pslog_lua_logger_view view;
+  pslua_logger_ud *ud;
   int abs_index;
   int status;
 
@@ -143,9 +147,7 @@ int pslog_lua_ref_logger(lua_State *L, int index, const pslog_field *fields,
     return EINVAL;
   }
 
-  view.size = sizeof(view);
-  view.abi_version = PSLOG_LUA_INTEROP_ABI_VERSION;
-  status = pslog_lua_check_logger(L, index, &view);
+  status = pslua_lookup_logger(L, index, &ud);
   if (status != 0) {
     return status;
   }
@@ -161,16 +163,31 @@ int pslog_lua_ref_logger(lua_State *L, int index, const pslog_field *fields,
   lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_MAINTHREAD);
   out->L = lua_tothread(L, -1);
   lua_pop(L, 1);
-  out->borrowed = view.logger;
-  ((pslua_logger_ud *)lua_touserdata(L, abs_index))->retained_refs += 1u;
+  out->borrowed = ud->log;
+  ud->retained_refs += 1u;
   if (field_count > 0u) {
-    out->derived = pslog_with(view.logger, fields, field_count);
+    out->derived = pslog_with(ud->log, fields, field_count);
     if (out->derived == NULL) {
       pslog_lua_unref_logger(out);
       return ENOMEM;
     }
   }
   return 0;
+}
+
+static void pslua_release_closed_logger(pslua_logger_ud *ud) {
+  if (!ud->closed || ud->has_borrowed_view || ud->retained_refs != 0u) {
+    return;
+  }
+  if (ud->log != NULL) {
+    ud->log->destroy(ud->log);
+    ud->log = NULL;
+  }
+  free(ud->scratch_fields);
+  ud->scratch_fields = NULL;
+  ud->scratch_capacity = 0u;
+  pslua_callback_release(ud->callback);
+  ud->callback = NULL;
 }
 
 void pslog_lua_unref_logger(pslog_lua_logger_ref *ref) {
@@ -187,6 +204,7 @@ void pslog_lua_unref_logger(pslog_lua_logger_ref *ref) {
     ud = pslua_test_logger(ref->L, -1);
     if (ud != NULL && ud->retained_refs > 0u) {
       ud->retained_refs -= 1u;
+      pslua_release_closed_logger(ud);
     }
     lua_pop(ref->L, 1);
     luaL_unref(ref->L, LUA_REGISTRYINDEX, ref->registry_ref);
@@ -1045,17 +1063,9 @@ static void pslua_parse_config(lua_State *L, int index, pslog_config *config,
 static int pslua_logger_gc(lua_State *L) {
   pslua_logger_ud *ud = pslua_check_logger(L, 1);
 
-  if (ud->log != NULL) {
-    ud->log->destroy(ud->log);
-    ud->log = NULL;
-  }
   ud->closed = 1;
-  ud->retained_refs = 0u;
-  free(ud->scratch_fields);
-  pslua_callback_release(ud->callback);
-  ud->callback = NULL;
-  ud->scratch_fields = NULL;
-  ud->scratch_capacity = 0u;
+  ud->has_borrowed_view = 0;
+  pslua_release_closed_logger(ud);
   return 0;
 }
 
@@ -1069,6 +1079,7 @@ static int pslua_logger_close(lua_State *L) {
   if (ud->log != NULL && !ud->closed) {
     status = pslog_close(ud->log);
     ud->closed = 1;
+    pslua_release_closed_logger(ud);
   }
   lua_pushboolean(L, status == 0);
   if (status != 0) {

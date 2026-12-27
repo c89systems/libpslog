@@ -479,15 +479,24 @@ do
   assert_true(not ok, "siblings must share the logger budget")
   assert_contains(err, "failed to create logger")
   child:info("first")
-  child = nil
-  collectgarbage("collect")
-  collectgarbage("collect")
+  assert_true(child:close())
   local replacement = log:with("more", payload)
   replacement:info("second")
   local output = table.concat(chunks)
   assert_contains(output, '"data":"' .. payload .. '"')
   assert_contains(output, '"more":"' .. payload .. '"')
   replacement:close()
+  -- Keep the userdata reachable so GC cannot mask a leaked native handle.
+  local closed = {}
+  for i = 1, 100 do
+    local logger = log:with("i", i)
+    logger:info("iteration")
+    assert_true(logger:close())
+    closed[i] = logger
+  end
+  assert_contains(table.concat(chunks), '"i":100')
+  assert_true(closed[1]:close())
+  assert_true(not pcall(closed[1].info, closed[1], "closed"))
   log:close()
 end
 

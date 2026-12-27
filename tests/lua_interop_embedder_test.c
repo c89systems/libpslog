@@ -173,6 +173,46 @@ static int test_ref_logger_survives_lua_close(lua_State *L) {
   return 0;
 }
 
+static int test_closed_child_lifetime(lua_State *L) {
+  pslog_lua_logger_ref first, second;
+  pslog_lua_logger_view view;
+
+  TEST_ASSERT(run_chunk(L,
+                        "sink = {}; root = pslog.new_json(function(s) "
+                        "sink[#sink+1]=s end); payload=string.rep('x',2500); "
+                        "child=root:with('data',payload)") == 0);
+  lua_getglobal(L, "child");
+  first.size = second.size = sizeof(first);
+  first.abi_version = second.abi_version = PSLOG_LUA_INTEROP_ABI_VERSION;
+  TEST_ASSERT(pslog_lua_ref_logger(L, -1, NULL, 0u, &first) == 0);
+  TEST_ASSERT(pslog_lua_ref_logger(L, -1, NULL, 0u, &second) == 0);
+  lua_pop(L, 1);
+  TEST_ASSERT(run_chunk(L, "assert(child:close())") == 0);
+  pslog_lua_unref_logger(&first);
+  TEST_ASSERT(run_chunk(L, "assert(not pcall(root.with,root,'new',payload))") ==
+              0);
+  pslog_info(second.borrowed, "retained", NULL, 0u);
+  pslog_lua_unref_logger(&second);
+  TEST_ASSERT(run_chunk(L, "other=root:with('new',payload)") == 0);
+  lua_getglobal(L, "other");
+  view.size = sizeof(view);
+  view.abi_version = PSLOG_LUA_INTEROP_ABI_VERSION;
+  TEST_ASSERT(pslog_lua_check_logger(L, -1, &view) == 0);
+  TEST_ASSERT(pslog_lua_ref_logger(L, -1, NULL, 0u, &first) == 0);
+  lua_pop(L, 1);
+  TEST_ASSERT(run_chunk(L, "assert(other:close())") == 0);
+  pslog_lua_unref_logger(&first);
+  pslog_info(view.logger, "borrowed", NULL, 0u);
+  TEST_ASSERT(
+      run_chunk(L,
+                "local text=table.concat(sink); "
+                "assert(text:find('retained') and text:find('borrowed')); "
+                "other=nil; collectgarbage('collect'); "
+                "assert(root:with('again',payload):close()); "
+                "assert(root:close()); child=nil; root=nil; payload=nil") == 0);
+  return 0;
+}
+
 static int test_negative_paths(lua_State *L) {
   pslog_lua_logger_view view;
   pslog_lua_logger_ref ref;
@@ -970,6 +1010,7 @@ int main(void) {
   failed |= test_borrowed_logger_view_survives_lua_close(L);
   failed |= test_ref_logger_derives_and_retains(L);
   failed |= test_ref_logger_survives_lua_close(L);
+  failed |= test_closed_child_lifetime(L);
   failed |= test_negative_paths(L);
   failed |= test_multi_logger_views(L);
   failed |= test_native_classification(L);

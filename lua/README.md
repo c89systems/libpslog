@@ -144,8 +144,8 @@ Ownership rules are straightforward:
 - if you pass a path string or callback function, the logger owns that output
   resource
 
-`log:close()` closes owned outputs. It does not destroy the Lua logger object
-itself.
+`log:close()` closes the root's owned output when called on the root. Closing
+a child leaves its siblings and parent usable. Repeated closes are harmless.
 
 The logger tree retains a supplied Lua file handle so collection cannot close
 it while a child still uses it. Explicitly closing that file remains the
@@ -223,8 +223,10 @@ the Go logger and keeps logger derivation explicit.
 A root and all its descendants share a 16 KiB native heap budget, including
 at most 12 KiB of shared state and caches. Each child owns its encoded static
 fields. A derivation that exceeds the budget raises `failed to create logger`.
-Release references to unused children so Lua can collect them. Lua objects
-and caller-owned outputs have their own memory costs.
+Call `child:close()` to return its native allocation immediately. A retained C
+reference delays reclamation until the last unref. A borrowed view from
+`pslog_lua_check_logger()` keeps the allocation valid until Lua collects the
+userdata. Lua objects and caller-owned outputs have their own memory costs.
 
 ### `log:with_level(level)`
 
