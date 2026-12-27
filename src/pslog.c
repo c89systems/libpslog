@@ -2635,6 +2635,10 @@ void pslog_buffer_append_bytes_hex(pslog_buffer *buffer,
   static const char hex[] = "0123456789abcdef";
   size_t i;
 
+  if (data == NULL && len != 0u) {
+    buffer->failed = 1;
+    return;
+  }
   for (i = 0u; i < len; ++i) {
     pslog_buffer_append_char(buffer, hex[(data[i] >> 4) & 0x0fu]);
     pslog_buffer_append_char(buffer, hex[data[i] & 0x0fu]);

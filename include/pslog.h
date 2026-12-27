@@ -155,7 +155,7 @@ typedef enum pslog_field_type {
  * loggers created with `with()` copy their attached fields into owned storage.
  */
 typedef struct pslog_bytes {
-  /** Start of the borrowed byte slice. */
+  /** Start of the borrowed byte slice. May be NULL only when len is zero. */
   const unsigned char *data;
   /** Length of `data` in bytes. */
   size_t len;

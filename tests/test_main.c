@@ -5873,28 +5873,35 @@ static int test_close_calls_owned_output_with_null_userdata(void) {
   return 0;
 }
 
-static int
-test_with_zero_length_bytes_field_does_not_free_borrowed_pointer(void) {
+static int test_with_bytes_field_bounds(void) {
   static const unsigned char sentinel[] = {'x'};
-  pslog_config config;
+  static const pslog_mode modes[] = {PSLOG_MODE_CONSOLE, PSLOG_MODE_JSON};
+  struct memory_sink sink;
   pslog_logger *root;
   pslog_logger *child;
   pslog_field field;
+  size_t i;
 
-  pslog_default_config(&config);
-  config.mode = PSLOG_MODE_JSON;
-  config.timestamps = 0;
-  config.color = PSLOG_COLOR_NEVER;
-
-  root = pslog_new(&config);
-  TEST_ASSERT(root != NULL);
-
-  field = pslog_bytes_field("blob", sentinel, 0u);
-  child = root->with(root, &field, 1u);
-  TEST_ASSERT(child != NULL);
-
-  child->destroy(child);
-  root->destroy(root);
+  for (i = 0u; i < sizeof(modes) / sizeof(modes[0]); ++i) {
+    reset_sink(&sink);
+    root = new_logger(&sink, modes[i], PSLOG_COLOR_NEVER);
+    TEST_ASSERT(root != NULL);
+    field = pslog_bytes_field("blob", NULL, 1u);
+    TEST_ASSERT(root->with(root, &field, 1u) == NULL);
+    field = pslog_bytes_field("blob", NULL, 0u);
+    child = pslog_with(root, &field, 1u);
+    TEST_ASSERT(child != NULL);
+    child->info(child, "empty", NULL, 0u);
+    TEST_ASSERT(contains_text(sink.data, modes[i] == PSLOG_MODE_JSON
+                                             ? "\"blob\":\"\""
+                                             : "blob=\"\""));
+    child->destroy(child);
+    field = pslog_bytes_field("blob", sentinel, 0u);
+    child = root->with(root, &field, 1u);
+    TEST_ASSERT(child != NULL);
+    child->destroy(child);
+    root->destroy(root);
+  }
   return 0;
 }
 
@@ -6820,9 +6827,7 @@ static int run_all_tests(void) {
   if (run_test(test_close_calls_owned_output_with_null_userdata) != 0) {
     return 1;
   }
-  if (run_test(
-          test_with_zero_length_bytes_field_does_not_free_borrowed_pointer) !=
-      0) {
+  if (run_test(test_with_bytes_field_bounds) != 0) {
     return 1;
   }
   if (run_test(test_observed_output_close_ownership) != 0) {
