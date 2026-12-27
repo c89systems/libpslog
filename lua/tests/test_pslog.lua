@@ -500,4 +500,43 @@ do
   log:close()
 end
 
+do
+  local chunks = {}
+  local log = pslog.new_json({
+    output = function(chunk) chunks[#chunks + 1] = chunk end,
+    no_color = true, disable_timestamp = true,
+  })
+  for _, count in ipairs({ 16, 17, 300 }) do
+    local fields, args = {}, {}
+    for i = 1, count do
+      local key = i % 2 == 0 and i or "k" .. i
+      local value = "v" .. i
+      fields[key] = value
+      args[2*i-1], args[2*i] = key, value
+    end
+    for _, form in ipairs({ "pairs", "table" }) do
+      chunks = {}
+      if form == "pairs" then
+        log:info("large", table.unpack(args))
+      else
+        log:log("info", "large", fields)
+      end
+      local line = table.concat(chunks)
+      for key, value in pairs(fields) do
+        assert_contains(line, '"' .. key .. '":"' .. value .. '"', form)
+      end
+    end
+    if count == 17 then
+      local child = log:with(fields)
+      fields = nil
+      collectgarbage("collect")
+      chunks = {}
+      child:info("copied")
+      assert_contains(table.concat(chunks), '"k17":"v17"')
+      assert_true(child:close())
+    end
+  end
+  assert_true(log:close())
+end
+
 print("lua pslog tests passed")

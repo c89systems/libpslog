@@ -821,6 +821,44 @@ static int test_lua_adoption_failures(void) {
   return 0;
 }
 
+static int test_field_storage_lifetime(void) {
+  lua_allocation_fault fault = {0, 0u, 0u};
+  lua_State *L = lua_newstate(fault_lua_alloc, &fault, 0u);
+  int status;
+  int i;
+
+  TEST_ASSERT(L != NULL);
+  luaL_openlibs(L);
+  luaL_requiref(L, "pslog.core", luaopen_pslog_core, 0);
+  lua_setglobal(L, "p");
+  TEST_ASSERT(
+      run_chunk(
+          L, "log=p.new_logger({output='/dev/null', disable_timestamp=true}); "
+             "fields={}; for i=1,300 do fields['key'..i]=i end; "
+             "function large() log:info('large',fields) end; "
+             "function small() log:info('small','key',1) end; "
+             "small(); large()") == 0);
+  for (i = 0; i < 2; ++i) {
+    /* A previous large emission must not leave a reusable native array.
+     * The Lua allocator controls oversized requests even on a warm logger. */
+    lua_getglobal(L, "large");
+    fault.armed = 1;
+    status = lua_pcall(L, 0, 0, 0);
+    fault.armed = 0;
+    TEST_ASSERT(status == LUA_ERRMEM);
+    lua_pop(L, 1);
+    lua_getglobal(L, "small");
+    fault.armed = 1;
+    status = lua_pcall(L, 0, 0, 0);
+    fault.armed = 0;
+    TEST_ASSERT(status == LUA_OK);
+    TEST_ASSERT(run_chunk(L, "large(); collectgarbage('collect')") == 0);
+  }
+  lua_close(L);
+  TEST_ASSERT(fault.live == 0u);
+  return 0;
+}
+
 static int test_callback_allocation_failure(void) {
   lua_allocation_fault fault = {0, 0u, 0u};
   lua_State *L = lua_newstate(fault_lua_alloc, &fault, 0u);
@@ -1024,6 +1062,7 @@ int main(void) {
   failed |= test_callback_graph_and_reentry(L);
   failed |= test_field_conversion_reentry(L);
   failed |= test_lua_adoption_failures();
+  failed |= test_field_storage_lifetime();
   failed |= test_callback_allocation_failure();
 #ifdef PSLOG_TEST_HOOKS
   failed |= test_ref_derivation_failure(L);

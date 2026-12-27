@@ -17,8 +17,6 @@ typedef struct pslua_callback_output pslua_callback_output;
 
 typedef struct pslua_logger_ud {
   pslog_logger *log;
-  pslog_field *scratch_fields;
-  size_t scratch_capacity;
   size_t retained_refs;
   int has_borrowed_view;
   int closed;
@@ -183,9 +181,6 @@ static void pslua_release_closed_logger(pslua_logger_ud *ud) {
     ud->log->destroy(ud->log);
     ud->log = NULL;
   }
-  free(ud->scratch_fields);
-  ud->scratch_fields = NULL;
-  ud->scratch_capacity = 0u;
   pslua_callback_release(ud->callback);
   ud->callback = NULL;
 }
@@ -540,51 +535,20 @@ static int pslua_wrap_u64(lua_State *L) {
   return 1;
 }
 
-static pslog_field *pslua_reserve_fields(lua_State *L, pslua_logger_ud *ud,
-                                         size_t count) {
+/* Call-local descriptors only. Oversized calls use temporary Lua userdata
+ * rooted alongside the converted keys and values until emission finishes. */
+#define PSLUA_INLINE_FIELDS 16
+typedef struct pslua_field_collection {
+  pslog_field local[PSLUA_INLINE_FIELDS];
   pslog_field *fields;
+  size_t count;
+} pslua_field_collection;
 
-  if (count == 0u) {
-    return NULL;
+static pslog_field *pslua_temporary_fields(lua_State *L, size_t count) {
+  if (count > (size_t)-1 / sizeof(pslog_field)) {
+    luaL_error(L, "too many fields");
   }
-  if (ud->scratch_capacity >= count && ud->scratch_fields != NULL) {
-    return ud->scratch_fields;
-  }
-
-  fields = (pslog_field *)realloc(ud->scratch_fields, count * sizeof(*fields));
-  if (fields == NULL) {
-    luaL_error(L, "failed to allocate field array");
-    return NULL;
-  }
-
-  ud->scratch_fields = fields;
-  ud->scratch_capacity = count;
-  return fields;
-}
-
-static pslog_field *pslua_ensure_fields_capacity(lua_State *L,
-                                                 pslua_logger_ud *ud,
-                                                 size_t *capacity_inout,
-                                                 size_t needed) {
-  size_t capacity = *capacity_inout;
-
-  if (needed <= capacity && ud->scratch_fields != NULL) {
-    return ud->scratch_fields;
-  }
-  if (capacity == 0u) {
-    capacity = 8u;
-  }
-  while (capacity < needed) {
-    size_t next_capacity = capacity * 2u;
-
-    if (next_capacity <= capacity) {
-      capacity = needed;
-      break;
-    }
-    capacity = next_capacity;
-  }
-  *capacity_inout = capacity;
-  return pslua_reserve_fields(L, ud, capacity);
+  return (pslog_field *)lua_newuserdatauv(L, count * sizeof(pslog_field), 0);
 }
 
 static inline int pslua_set_field_from_lua(lua_State *L, pslog_field *field,
@@ -637,181 +601,131 @@ static inline int pslua_set_field_from_lua(lua_State *L, pslog_field *field,
   }
 }
 
-static int pslua_collect_fields_from_pairs(lua_State *L, pslua_logger_ud *ud,
-                                           int start_index,
-                                           pslog_field **out_fields,
-                                           size_t *out_count) {
-  int top = lua_gettop(L);
-  int arg_count = top - start_index + 1;
+static void pslua_collect_pairs(lua_State *L, pslua_field_collection *frame,
+                                int start, int top) {
   int i;
-  pslog_field *fields;
+  int args = top - start + 1;
 
-  if (arg_count <= 0) {
-    *out_fields = NULL;
-    *out_count = 0u;
-    return top;
-  }
-  if ((arg_count % 2) != 0) {
+  if (args % 2 != 0) {
     luaL_error(L, "expected key/value pairs");
   }
-
-  fields = pslua_reserve_fields(L, ud, (size_t)(arg_count / 2));
-
-  for (i = 0; i < arg_count; i += 2) {
-    size_t key_len = 0u;
+  frame->count = (size_t)(args / 2);
+  if (frame->count > PSLUA_INLINE_FIELDS) {
+    frame->fields = pslua_temporary_fields(L, frame->count);
+  }
+  for (i = start; i <= top; i += 2) {
+    size_t key_len;
     const char *key;
 
     luaL_checkstack(L, 2, "too many field temporaries");
-    key = lua_tolstring(L, start_index + i, &key_len);
-
-    luaL_argcheck(L, key != NULL, start_index + i,
-                  "field key must be string-like");
-    pslua_set_field_from_lua(L, &fields[i / 2], key, key_len,
-                             start_index + i + 1);
+    key = lua_tolstring(L, i, &key_len);
+    luaL_argcheck(L, key != NULL, i, "field key must be string-like");
+    pslua_set_field_from_lua(L, &frame->fields[(i - start) / 2], key, key_len,
+                             i + 1);
   }
-
-  *out_fields = fields;
-  *out_count = (size_t)(arg_count / 2);
-  return lua_gettop(L);
 }
 
-static int pslua_collect_fields_from_table(lua_State *L, pslua_logger_ud *ud,
-                                           int index, pslog_field **out_fields,
-                                           size_t *out_count) {
-  int abs_index = lua_absindex(L, index);
-  int field_index = 0;
-  size_t capacity = 0u;
-  pslog_field *fields = NULL;
+static void pslua_collect_table(lua_State *L, pslua_field_collection *frame) {
+  size_t capacity = PSLUA_INLINE_FIELDS;
+  size_t count = 0u;
+  pslog_field *fields = frame->local;
 
   lua_pushnil(L);
-  while (lua_next(L, abs_index) != 0) {
-    luaL_checkstack(L, 3, "too many field temporaries");
-    if (lua_type(L, -2) == LUA_TSTRING) {
-      size_t key_len = 0u;
-      const char *key = lua_tolstring(L, -2, &key_len);
-      int extra_stack;
+  while (lua_next(L, 2) != 0) {
+    size_t key_len;
+    const char *key;
 
-      luaL_argcheck(L, key != NULL, index, "field key must be string-like");
-      fields = pslua_ensure_fields_capacity(L, ud, &capacity,
-                                            (size_t)field_index + 1u);
-      extra_stack =
-          pslua_set_field_from_lua(L, &fields[field_index], key, key_len, -1);
-      field_index++;
-      if (extra_stack != 0) {
-        lua_insert(L, -3);
+    if (count == capacity) {
+      pslog_field *larger;
+      /* Count the remaining entries only on overflow. Keep the current
+       * key/value in place and allocate exactly one array for a stable table.
+       */
+      ++capacity;
+      lua_pushvalue(L, -2);
+      while (lua_next(L, 2) != 0) {
+        ++capacity;
+        lua_pop(L, 1);
       }
-      lua_pop(L, 1);
+      larger = pslua_temporary_fields(L, capacity);
+      lua_insert(L, -3);
+      luaL_checkstack(L, 6, "too many field temporaries");
+      memcpy(larger, fields, count * sizeof(*fields));
+      fields = larger;
+    }
+    if (lua_type(L, -2) == LUA_TSTRING) {
+      key = lua_tolstring(L, -2, &key_len);
     } else {
-      size_t key_len = 0u;
-      const char *key;
-      int extra_stack;
-
+      /* Convert a copy so lua_next still receives the original key. */
       lua_pushvalue(L, -2);
       key = lua_tolstring(L, -1, &key_len);
-      luaL_argcheck(L, key != NULL, index, "field key must be string-like");
-      fields = pslua_ensure_fields_capacity(L, ud, &capacity,
-                                            (size_t)field_index + 1u);
-      extra_stack =
-          pslua_set_field_from_lua(L, &fields[field_index], key, key_len, -2);
-      field_index++;
-      if (extra_stack != 0) {
-        lua_insert(L, -4);
-      }
+      luaL_argcheck(L, key != NULL, 2, "field key must be string-like");
       lua_insert(L, -3);
-      lua_pop(L, 1);
+      luaL_checkstack(L, 6, "too many field temporaries");
     }
+    if (pslua_set_field_from_lua(L, &fields[count++], key, key_len, -1)) {
+      lua_insert(L, -3);
+      luaL_checkstack(L, 6, "too many field temporaries");
+    }
+    lua_pop(L, 1);
   }
-
-  if (field_index == 0) {
-    *out_fields = NULL;
-    *out_count = 0u;
-    return lua_gettop(L);
-  }
-  *out_fields = fields;
-  *out_count = (size_t)field_index;
-  return lua_gettop(L);
+  frame->fields = fields;
+  frame->count = count;
 }
-
-typedef struct pslua_field_collection {
-  pslua_logger_ud *ud;
-  pslog_field *fields;
-  size_t count;
-} pslua_field_collection;
 
 static int pslua_collect_driver(lua_State *L) {
   pslua_field_collection *frame =
       (pslua_field_collection *)lua_touserdata(L, 1);
+  int top = lua_gettop(L);
 
-  if (lua_gettop(L) == 2 && lua_istable(L, 2)) {
-    pslua_collect_fields_from_table(L, frame->ud, 2, &frame->fields,
-                                    &frame->count);
+  if (top == 2 && lua_istable(L, 2)) {
+    pslua_collect_table(L, frame);
   } else {
-    pslua_collect_fields_from_pairs(L, frame->ud, 2, &frame->fields,
-                                    &frame->count);
+    pslua_collect_pairs(L, frame, 2, top);
   }
-  /* Retain generated string keys/values until native emission copies or
-   * consumes them. No rendered line is collected here. */
   return lua_gettop(L) - 1;
 }
 
-static int pslua_scalar_pairs(lua_State *L, int start, int top) {
-  int index;
+static void pslua_collect_fields(lua_State *L, pslua_logger_ud *ud, int start,
+                                 pslua_field_collection *frame) {
+  int top = lua_gettop(L);
+  int args = top - start + 1;
+  int index, status;
 
-  if ((top - start + 1) % 2 != 0) {
-    return 0;
-  }
-  for (index = start; index <= top; index += 2) {
-    int type = lua_type(L, index + 1);
-
-    if (lua_type(L, index) != LUA_TSTRING || type == LUA_TTABLE ||
-        type == LUA_TFUNCTION || type == LUA_TTHREAD) {
-      return 0;
+  frame->fields = frame->local;
+  /* Small scalar pairs require neither Lua allocation nor a protected call.
+   * Switch to guarded conversion before invoking any Lua code. */
+  if (args <= 2 * PSLUA_INLINE_FIELDS && args % 2 == 0) {
+    for (index = start; index <= top; index += 2) {
+      int type = lua_type(L, index + 1);
+      size_t key_len;
+      const char *key;
+      if (lua_type(L, index) != LUA_TSTRING || type == LUA_TTABLE ||
+          type == LUA_TFUNCTION || type == LUA_TTHREAD) {
+        break;
+      }
+      key = lua_tolstring(L, index, &key_len);
+      pslua_set_field_from_lua(L, &frame->local[(index - start) / 2], key,
+                               key_len, index + 1);
+    }
+    if (index > top) {
+      frame->count = (size_t)(args / 2);
+      return;
     }
   }
-  return 1;
-}
 
-static int pslua_collect_fields(lua_State *L, pslua_logger_ud *ud,
-                                int start_index, pslog_field **out_fields,
-                                size_t *out_count) {
-  int top = lua_gettop(L);
-  int index, status;
-  pslua_field_collection frame;
-
-  if (start_index > top) {
-    *out_fields = NULL;
-    *out_count = 0u;
-    return top;
-  }
-  /* String keys and scalar/wrapper values never execute Lua or allocate Lua
-   * objects during conversion. Keep that common path free of protected-call
-   * setup; numeric keys, tables and tostring conversions use the guarded path.
-   */
-  if (pslua_scalar_pairs(L, start_index, top)) {
-    return pslua_collect_fields_from_pairs(L, ud, start_index, out_fields,
-                                           out_count);
-  }
-
-  luaL_checkstack(L, top - start_index + 3, "too many fields");
-  memset(&frame, 0, sizeof(frame));
-  frame.ud = ud;
+  luaL_checkstack(L, args + 2, "too many fields");
   lua_pushcfunction(L, pslua_collect_driver);
-  lua_pushlightuserdata(L, &frame);
-  for (index = start_index; index <= top; ++index) {
+  lua_pushlightuserdata(L, frame);
+  for (index = start; index <= top; ++index) {
     lua_pushvalue(L, index);
   }
   ud->collecting = 1;
-  status = lua_pcall(L, top - start_index + 2, LUA_MULTRET, 0);
+  status = lua_pcall(L, args + 1, LUA_MULTRET, 0);
   ud->collecting = 0;
   if (status != LUA_OK) {
-    return lua_error(L);
+    lua_error(L);
   }
-  *out_fields = frame.fields;
-  *out_count = frame.count;
-  return lua_gettop(L);
 }
-
-static void pslua_free_fields(pslog_field *fields) { (void)fields; }
 
 typedef struct pslua_adoption {
   pslog_logger *log;
@@ -1090,16 +1004,13 @@ static int pslua_logger_close(lua_State *L) {
 }
 
 static int pslua_logger_with(lua_State *L) {
-  pslua_logger_ud *ud = pslua_check_logger(L, 1);
-  pslog_logger *log = pslua_require_logger(L, 1);
-  pslog_field *fields = NULL;
-  size_t count = 0u;
+  pslua_logger_ud *ud = pslua_require_logger_ud(L, 1);
+  pslua_field_collection frame;
+  pslog_logger *child;
   int base_top = lua_gettop(L);
-  int cleanup_top = pslua_collect_fields(L, ud, 2, &fields, &count);
-  pslog_logger *child = pslog_with(log, fields, count);
 
-  pslua_free_fields(fields);
-  (void)cleanup_top;
+  pslua_collect_fields(L, ud, 2, &frame);
+  child = pslog_with(ud->log, frame.fields, frame.count);
   lua_settop(L, base_top);
   return pslua_push_logger(L, child, 1, NULL, 0);
 }
@@ -1117,63 +1028,37 @@ static int pslua_logger_with_level_field(lua_State *L) {
       L, pslog_with_level_field(pslua_require_logger(L, 1)), 1, NULL, 0);
 }
 
-static int pslua_logger_log(lua_State *L) {
+static int pslua_emit(lua_State *L, pslog_level level, int msg_index) {
   pslua_logger_ud *ud = pslua_require_logger_ud(L, 1);
-  pslog_logger *log = ud->log;
-  pslog_level level;
-  size_t msg_len = 0u;
-  const char *msg = luaL_checklstring(L, 3, &msg_len);
+  size_t msg_len;
+  const char *msg = luaL_checklstring(L, msg_index, &msg_len);
   pslog_string_view msg_view = pslua_view(msg, msg_len);
-  pslog_field *fields = NULL;
-  size_t count = 0u;
-  int base_top = lua_gettop(L);
-  int cleanup_top;
+  pslua_field_collection frame;
 
-  pslua_parse_level_arg(L, 2, &level);
-  cleanup_top = pslua_collect_fields(L, ud, 4, &fields, &count);
+  if (msg_index == 3) {
+    pslua_parse_level_arg(L, 2, &level);
+  }
+  pslua_collect_fields(L, ud, msg_index + 1, &frame);
   switch (level) {
   case PSLOG_LEVEL_FATAL:
-    pslog_fatal_view(log, msg_view, fields, count);
+    pslog_fatal_view(ud->log, msg_view, frame.fields, frame.count);
     break;
   case PSLOG_LEVEL_PANIC:
-    pslog_panic_view(log, msg_view, fields, count);
+    pslog_panic_view(ud->log, msg_view, frame.fields, frame.count);
     break;
   default:
-    pslog_fields_view(log, level, msg_view, fields, count);
+    pslog_fields_view(ud->log, level, msg_view, frame.fields, frame.count);
     break;
   }
-  pslua_free_fields(fields);
-  (void)cleanup_top;
-  lua_settop(L, base_top);
   return 0;
 }
 
-static int pslua_logger_log_at(lua_State *L, pslog_level level) {
-  pslua_logger_ud *ud = pslua_require_logger_ud(L, 1);
-  pslog_logger *log = ud->log;
-  size_t msg_len = 0u;
-  const char *msg = luaL_checklstring(L, 2, &msg_len);
-  pslog_string_view msg_view = pslua_view(msg, msg_len);
-  pslog_field *fields = NULL;
-  size_t count = 0u;
-  int base_top = lua_gettop(L);
-  int cleanup_top = pslua_collect_fields(L, ud, 3, &fields, &count);
+static int pslua_logger_log(lua_State *L) {
+  return pslua_emit(L, PSLOG_LEVEL_INFO, 3);
+}
 
-  switch (level) {
-  case PSLOG_LEVEL_FATAL:
-    pslog_fatal_view(log, msg_view, fields, count);
-    break;
-  case PSLOG_LEVEL_PANIC:
-    pslog_panic_view(log, msg_view, fields, count);
-    break;
-  default:
-    pslog_fields_view(log, level, msg_view, fields, count);
-    break;
-  }
-  pslua_free_fields(fields);
-  (void)cleanup_top;
-  lua_settop(L, base_top);
-  return 0;
+static int pslua_logger_log_at(lua_State *L, pslog_level level) {
+  return pslua_emit(L, level, 2);
 }
 
 static int pslua_logger_trace(lua_State *L) {

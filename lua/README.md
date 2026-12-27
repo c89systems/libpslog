@@ -220,13 +220,20 @@ worker:info("ready")
 `with(...)` does not mutate the receiver. This matches the mental model used by
 the Go logger and keeps logger derivation explicit.
 
-A root and all its descendants share a 16 KiB native heap budget, including
+A root and all its descendants share a 16 KiB C core heap budget, including
 at most 12 KiB of shared state and caches. Each child owns its encoded static
 fields. A derivation that exceeds the budget raises `failed to create logger`.
 Call `child:close()` to return its native allocation immediately. A retained C
 reference delays reclamation until the last unref. A borrowed view from
 `pslog_lua_check_logger()` keeps the allocation valid until Lua collects the
-userdata. Lua objects and caller-owned outputs have their own memory costs.
+userdata.
+
+The binding keeps no field array on a logger. Up to 16 field descriptors
+fit in a fixed local array for the duration of a call. Larger tables and
+argument lists use temporary Lua userdata proportional to the field count.
+That storage becomes eligible for collection when the call returns. Lua
+objects, converted strings, caller-owned outputs and the fixed native bridge
+shared by loggers using a Lua output callback are outside the C core budget.
 
 ### `log:with_level(level)`
 
