@@ -5888,6 +5888,12 @@ static int test_with_bytes_field_bounds(void) {
     TEST_ASSERT(root != NULL);
     field = pslog_bytes_field("blob", NULL, 1u);
     TEST_ASSERT(root->with(root, &field, 1u) == NULL);
+    field = pslog_bytes_field("", NULL, 1u);
+    TEST_ASSERT(pslog_with(root, &field, 1u) == NULL);
+    field = pslog_bytes_field("", NULL, 0u);
+    child = root->with(root, &field, 1u);
+    TEST_ASSERT(child != NULL);
+    child->destroy(child);
     field = pslog_bytes_field("blob", NULL, 0u);
     child = pslog_with(root, &field, 1u);
     TEST_ASSERT(child != NULL);

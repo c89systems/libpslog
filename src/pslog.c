@@ -3444,7 +3444,9 @@ static int pslog_build_field_prefix(pslog_logger_impl *impl,
         (fields[i].type == PSLOG_FIELD_STRING &&
          fields[i].value_len > PSLOG_FAMILY_LIMIT) ||
         (fields[i].type == PSLOG_FIELD_BYTES &&
-         fields[i].as.bytes_value.len > PSLOG_FAMILY_LIMIT)) {
+         (fields[i].as.bytes_value.len > PSLOG_FAMILY_LIMIT ||
+          (fields[i].as.bytes_value.len != 0u &&
+           fields[i].as.bytes_value.data == NULL)))) {
       buffer.failed = 1;
       break;
     }
