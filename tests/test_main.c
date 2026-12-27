@@ -1347,8 +1347,8 @@ static int test_logger_family_budget(void) {
   TEST_ASSERT(total > 0u);
   TEST_ASSERT(root->with_level_field(root) == NULL);
   pslog_test_allocator_get(&stats);
-  TEST_ASSERT(stats.requested_bytes <= 128u * 1024u);
-  TEST_ASSERT(stats.requested_bytes + sizeof(pslog_logger_impl) > 128u * 1024u);
+  TEST_ASSERT(stats.requested_bytes <= 16u * 1024u);
+  TEST_ASSERT(stats.requested_bytes + sizeof(pslog_logger_impl) > 16u * 1024u);
   other = new_logger(&sink, PSLOG_MODE_JSON, PSLOG_COLOR_NEVER);
   TEST_ASSERT(other != NULL);
   other->destroy(other);
@@ -1384,9 +1384,9 @@ static int test_logger_family_large_fields(void) {
   config.color = PSLOG_COLOR_NEVER;
   config.output.write = memory_sink_write;
   config.output.userdata = &sink;
-  config.line_buffer_capacity = 96u * 1024u;
-  payload = test_buffer_allocate(NULL, 128u * 1024u + 1u);
-  memset(payload, 'x', 128u * 1024u);
+  config.line_buffer_capacity = 3072u;
+  payload = test_buffer_allocate(NULL, 16u * 1024u + 1u);
+  memset(payload, 'x', 16u * 1024u);
   config.time_format = payload;
   TEST_ASSERT(pslog_new(&config) == NULL);
   config.time_format = NULL;
@@ -1394,7 +1394,7 @@ static int test_logger_family_large_fields(void) {
   TEST_ASSERT(root != NULL);
   field = pslog_str("payload", payload);
   TEST_ASSERT(root->with(root, &field, 1u) == NULL);
-  payload[80u * 1024u] = '\0';
+  payload[2500u] = '\0';
   field = pslog_str("payload", payload);
   for (i = 1u; i <= 3u; ++i) {
     pslog_test_allocator_reset();
@@ -1410,7 +1410,7 @@ static int test_logger_family_large_fields(void) {
   child->info(child, "chunked", NULL, 0u);
   TEST_ASSERT(sink.writes > 1);
   TEST_ASSERT(contains_text(sink.data, "\"payload\":\"xxx"));
-  TEST_ASSERT(count_text_occurrences(sink.data, "x") == 80u * 1024u);
+  TEST_ASSERT(count_text_occurrences(sink.data, "x") == 2500u);
   TEST_ASSERT(assert_valid_json_lines(sink.data) == 0);
   child->destroy(child);
   reset_sink(&sink);
@@ -1436,8 +1436,8 @@ static int test_kvfmt_allocation_budget(void) {
   TEST_ASSERT(root != NULL);
   root->info(root, "plain", NULL, 0u);
   pslog_test_allocator_get(&before);
-  TEST_ASSERT(sizeof(pslog_shared_state) <= 16u * 1024u);
-  TEST_ASSERT(before.requested_bytes < 32u * 1024u);
+  TEST_ASSERT(sizeof(pslog_shared_state) <= 12u * 1024u);
+  TEST_ASSERT(before.requested_bytes <= 16u * 1024u);
   pslog_test_allocator_fail_after(allocator_total_calls(&before) + 1u);
   root->infof(root, "first", "n=%d", 42);
   pslog_test_allocator_get(&after);
@@ -1449,7 +1449,7 @@ static int test_kvfmt_allocation_budget(void) {
   root->infof(root, "warm", "n=%d", 1);
   root->destroy(root);
   pslog_test_allocator_get(&before);
-  TEST_ASSERT(before.requested_bytes < 32u * 1024u);
+  TEST_ASSERT(before.requested_bytes <= 16u * 1024u);
   reset_sink(&sink);
   child->infof(child, "hot", "n=%d", 2);
   pslog_test_allocator_get(&after);
@@ -4072,7 +4072,7 @@ static int test_line_buffer_capacity_override(void) {
   config.mode = PSLOG_MODE_JSON;
   config.timestamps = 0;
   config.color = PSLOG_COLOR_NEVER;
-  config.line_buffer_capacity = 12288u;
+  config.line_buffer_capacity = 2048u;
   config.output.write = memory_sink_write;
   config.output.close = NULL;
   config.output.isatty = memory_sink_isatty;
@@ -4082,7 +4082,17 @@ static int test_line_buffer_capacity_override(void) {
   log->info(log, "big", &field, 1u);
   TEST_ASSERT(contains_text(sink.data, "END"));
   TEST_ASSERT(!contains_text(sink.data, "..."));
-  TEST_ASSERT(sink.writes == 1);
+  TEST_ASSERT(sink.writes == 5);
+  log->destroy(log);
+
+  /* A chunk larger than the remaining budget falls back to 1 KiB. */
+  reset_sink(&sink);
+  config.line_buffer_capacity = 12288u;
+  log = pslog_new(&config);
+  TEST_ASSERT(log != NULL);
+  log->info(log, "big", &field, 1u);
+  TEST_ASSERT(contains_text(sink.data, "END"));
+  TEST_ASSERT(sink.writes == 10);
   log->destroy(log);
   return 0;
 }

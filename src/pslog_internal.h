@@ -17,8 +17,8 @@ typedef pthread_mutex_t pslog_mutex;
 #endif
 
 #define PSLOG_KVFMT_MAX_FIELDS 32
-#define PSLOG_FAMILY_LIMIT (128u * 1024u)
-#define PSLOG_CACHE_LIMIT (16u * 1024u)
+#define PSLOG_FAMILY_LIMIT (16u * 1024u)
+#define PSLOG_CACHE_LIMIT (12u * 1024u)
 #define PSLOG_KVFMT_SLOTS 128
 #define PSLOG_KVFMT_PREFIXES 80
 #define PSLOG_CONSOLE_PREFIX_CACHE_SIZE 64
@@ -214,7 +214,7 @@ struct pslog_shared_state {
   void *time_now_userdata;
   unsigned short format_offsets[PSLOG_KVFMT_SLOTS];
   size_t format_used;
-  unsigned char formats[7040];
+  unsigned char formats[3u * 1024u];
   size_t prefix_count;
   pslog_kvfmt_prefix prefixes[PSLOG_KVFMT_PREFIXES];
   pslog_double_cache_entry double_cache[PSLOG_DOUBLE_CACHE_SIZE];

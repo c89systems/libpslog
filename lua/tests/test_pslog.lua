@@ -473,7 +473,7 @@ do
     no_color = true,
     disable_timestamp = true,
   })
-  local payload = string.rep("x", 60 * 1024)
+  local payload = string.rep("x", 2500)
   local child = log:with("data", payload)
   local ok, err = pcall(function() return log:with("more", payload) end)
   assert_true(not ok, "siblings must share the logger budget")

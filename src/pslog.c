@@ -2231,9 +2231,12 @@ int pslog_buffer_reserve(pslog_buffer *buffer, size_t min_capacity) {
       new_capacity = min_capacity;
       break;
     }
-    /* Avoid doubling a large prefix past the entire family budget. */
-    if (buffer->budget != NULL && new_capacity >= 8192u) {
-      new_capacity += 8192u;
+    /* A doubled prefix can consume the remaining space for siblings. */
+    if (buffer->budget != NULL) {
+      if (min_capacity >= PSLOG_FAMILY_LIMIT) {
+        return -1;
+      }
+      new_capacity += 512u;
     } else {
       new_capacity *= 2u;
     }

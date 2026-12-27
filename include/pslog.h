@@ -566,8 +566,8 @@ typedef struct pslog_logger pslog_logger;
  * `with_level()`, or `with_level_field()` share the underlying sink but carry
  * their own static prefix state.
  *
- * One root and all its live descendants share a 128 KiB heap budget. This
- * includes at most 16 KiB of shared state and caches, plus the handles,
+ * One root and all its live descendants share a 16 KiB heap budget. This
+ * includes at most 12 KiB of shared state and caches, plus the handles,
  * encoded static fields, time format, native output adapters and any larger
  * line buffers. Creation returns NULL on exhaustion. Destroying a logger
  * releases its share. Default-size emission requires no heap allocation
