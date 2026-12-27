@@ -17,17 +17,15 @@ typedef pthread_mutex_t pslog_mutex;
 #endif
 
 #define PSLOG_KVFMT_MAX_FIELDS 32
-#define PSLOG_KVFMT_KEY_CAPACITY 64
-#define PSLOG_KVFMT_CACHE_SIZE 512
-#define PSLOG_KVFMT_CACHE_PROBE 8
-#define PSLOG_KVFMT_PTR_CACHE_SIZE 256
-#define PSLOG_CONSOLE_PREFIX_CACHE_SIZE 256
-#define PSLOG_CONSOLE_PREFIX_CACHE_PROBE 16
-#define PSLOG_CONSOLE_PREFIX_INLINE_CAPACITY 128
+#define PSLOG_FAMILY_LIMIT (16u * 1024u)
+#define PSLOG_CACHE_LIMIT (12u * 1024u)
+#define PSLOG_KVFMT_SLOTS 128
+#define PSLOG_KVFMT_PREFIXES 80
+#define PSLOG_CONSOLE_PREFIX_CACHE_SIZE 64
+#define PSLOG_CONSOLE_PREFIX_CACHE_PROBE 4
+#define PSLOG_CONSOLE_PREFIX_INLINE_CAPACITY 34
 #define PSLOG_CONSOLE_LEVEL_FRAGMENT_CAPACITY 64
 #define PSLOG_JSON_COLOR_LITERAL_CAPACITY 128
-#define PSLOG_JSON_COLOR_KEY_PREFIX_CAPACITY 128
-#define PSLOG_CONSOLE_KVFMT_PREFIX_CAPACITY 128
 #define PSLOG_DOUBLE_CACHE_SIZE 32
 #define PSLOG_DOUBLE_RENDERED_CAPACITY 32
 /* Fast append macros require an initialized, live pslog_buffer. */
@@ -70,29 +68,27 @@ typedef pthread_mutex_t pslog_mutex;
   PSLOG_BUFFER_APPEND_N_FAST((buffer), (literal), sizeof(literal) - 1u)
 #define PSLOG_BUFFER_APPEND_JSON_TRUSTED_STRING_N_FAST(buffer, text, text_len) \
   do {                                                                         \
-    PSLOG_BUFFER_APPEND_CHAR_FAST((buffer), '"');                              \
-    PSLOG_BUFFER_APPEND_N_FAST((buffer), (text), (text_len));                  \
-    PSLOG_BUFFER_APPEND_CHAR_FAST((buffer), '"');                              \
-  } while (0)
-#define PSLOG_BUFFER_DESTROY_FAST(buffer)                                      \
-  do {                                                                         \
-    pslog_buffer *_pslog_buffer = (buffer);                                    \
-    if (_pslog_buffer != NULL) {                                               \
-      if (_pslog_buffer->heap_owned && _pslog_buffer->data != NULL) {          \
-        pslog_free_internal(_pslog_buffer->data);                              \
-      }                                                                        \
-      _pslog_buffer->data = NULL;                                              \
-      _pslog_buffer->len = 0u;                                                 \
-      _pslog_buffer->capacity = 0u;                                            \
-      _pslog_buffer->heap_owned = 0;                                           \
-      _pslog_buffer->shared = NULL;                                            \
-      _pslog_buffer->inline_data[0] = '\0';                                    \
+    pslog_buffer *_json_buf = (buffer);                                        \
+    const char *_json_text = (text);                                           \
+    size_t _json_len = (text_len);                                             \
+    size_t _json_space = _json_buf->capacity - _json_buf->len;                 \
+    if (_json_text != NULL && _json_space >= 2u &&                             \
+        _json_len <= _json_space - 2u) {                                       \
+      char *_json_dst = _json_buf->data + _json_buf->len;                      \
+      _json_dst[0] = '"';                                                      \
+      memcpy(_json_dst + 1u, _json_text, _json_len);                           \
+      _json_dst[_json_len + 1u] = '"';                                         \
+      _json_dst[_json_len + 2u] = '\0';                                        \
+      _json_buf->len += _json_len + 2u;                                        \
+    } else {                                                                   \
+      pslog_buffer_append_json_trusted_string_n(_json_buf, _json_text,         \
+                                                _json_len);                    \
     }                                                                          \
   } while (0)
-
 typedef struct pslog_shared_state pslog_shared_state;
 
 typedef struct pslog_test_allocator_stats {
+  size_t requested_bytes;
   unsigned long malloc_calls;
   unsigned long calloc_calls;
   unsigned long realloc_calls;
@@ -101,10 +97,12 @@ typedef struct pslog_test_allocator_stats {
 
 typedef struct pslog_buffer {
   pslog_shared_state *shared;
+  pslog_shared_state *budget;
+  int fixed;
+  int failed;
   char *data;
   size_t len;
   size_t capacity;
-  size_t chunk_capacity;
   int output_locked;
   int heap_owned;
   char inline_data[PSLOG_DEFAULT_LINE_BUFFER_CAPACITY + 1u];
@@ -126,39 +124,30 @@ typedef struct pslog_kvfmt_field_spec {
   const char *key;
   size_t key_len;
   pslog_kvfmt_arg_type arg_type;
-  size_t console_prefix_len;
-  char console_prefix[PSLOG_CONSOLE_KVFMT_PREFIX_CAPACITY];
-  size_t json_color_prefix_len;
-  char json_color_prefix[PSLOG_JSON_COLOR_KEY_PREFIX_CAPACITY];
 } pslog_kvfmt_field_spec;
 
-typedef struct pslog_kvfmt_cache_entry {
-  const char *kvfmt;
-  char *kvfmt_storage;
-  size_t kvfmt_len;
-  unsigned long kvfmt_hash;
+typedef struct pslog_kvfmt_prefix {
+  unsigned char arg_type;
+  unsigned char len;
+  char data[46];
+} pslog_kvfmt_prefix;
+
+typedef struct pslog_kvfmt_layout {
+  const unsigned char *prefix_ids;
   size_t field_count;
   pslog_kvfmt_field_spec fields[PSLOG_KVFMT_MAX_FIELDS];
-} pslog_kvfmt_cache_entry;
-
-typedef struct pslog_kvfmt_ptr_cache_entry {
-  const char *input;
-  const pslog_kvfmt_cache_entry *entry;
-} pslog_kvfmt_ptr_cache_entry;
+} pslog_kvfmt_layout;
 
 typedef struct pslog_console_prefix_cache_entry {
-  const char *key;
-  size_t key_len;
-  pslog_field_type type;
-  size_t prefix_len;
+  unsigned int prefix_len;
+  unsigned char key_len;
+  unsigned char type;
   char prefix[PSLOG_CONSOLE_PREFIX_INLINE_CAPACITY];
-  char key_copy[PSLOG_CONSOLE_PREFIX_INLINE_CAPACITY];
 } pslog_console_prefix_cache_entry;
 
 typedef struct pslog_double_cache_entry {
-  int valid;
   unsigned char bits[sizeof(double)];
-  size_t rendered_len;
+  unsigned char rendered_len;
   char rendered[PSLOG_DOUBLE_RENDERED_CAPACITY];
 } pslog_double_cache_entry;
 
@@ -189,23 +178,32 @@ struct pslog_shared_state {
   size_t palette_message_key_len;
   size_t palette_reset_len;
   size_t level_color_lens[8];
-  size_t console_level_fragment_lens[8];
-  char console_level_fragments[8][PSLOG_CONSOLE_LEVEL_FRAGMENT_CAPACITY];
-  size_t json_color_level_field_lens[8];
-  char json_color_level_fields[8][PSLOG_JSON_COLOR_LITERAL_CAPACITY];
-  size_t json_color_min_level_field_lens[8];
-  char json_color_min_level_fields[8][PSLOG_JSON_COLOR_LITERAL_CAPACITY];
-  size_t json_color_message_prefix_len;
-  char json_color_message_prefix[PSLOG_JSON_COLOR_LITERAL_CAPACITY];
-  size_t json_color_timestamp_prefix_len;
-  char json_color_timestamp_prefix[PSLOG_JSON_COLOR_LITERAL_CAPACITY];
-  size_t json_color_timestamp_suffix_len;
-  char json_color_timestamp_suffix[PSLOG_JSON_COLOR_LITERAL_CAPACITY];
-  size_t console_message_prefix_len;
-  char console_message_prefix[PSLOG_JSON_COLOR_LITERAL_CAPACITY];
+  union {
+    struct {
+      size_t level_field_lens[8];
+      char level_fields[8][PSLOG_JSON_COLOR_LITERAL_CAPACITY];
+      size_t min_level_field_lens[8];
+      char min_level_fields[8][PSLOG_JSON_COLOR_LITERAL_CAPACITY];
+      size_t message_prefix_len;
+      char message_prefix[PSLOG_JSON_COLOR_LITERAL_CAPACITY];
+      size_t timestamp_prefix_len;
+      char timestamp_prefix[PSLOG_JSON_COLOR_LITERAL_CAPACITY];
+      size_t timestamp_suffix_len;
+      char timestamp_suffix[PSLOG_JSON_COLOR_LITERAL_CAPACITY];
+    } json;
+    struct {
+      size_t level_fragment_lens[8];
+      char level_fragments[8][PSLOG_CONSOLE_LEVEL_FRAGMENT_CAPACITY];
+      size_t message_prefix_len;
+      char message_prefix[PSLOG_JSON_COLOR_LITERAL_CAPACITY];
+      pslog_console_prefix_cache_entry
+          prefix_cache[PSLOG_CONSOLE_PREFIX_CACHE_SIZE];
+    } console;
+  } encoder;
   int closed;
   int close_err;
   unsigned long refcount;
+  size_t allocated;
   time_t cached_timestamp_second;
   size_t cached_timestamp_len;
   unsigned long timestamp_cache_hits;
@@ -213,17 +211,22 @@ struct pslog_shared_state {
   char cached_timestamp[64];
   void (*time_now)(void *userdata, time_t *seconds_out, long *nanoseconds_out);
   void *time_now_userdata;
-  pslog_kvfmt_cache_entry kvfmt_cache[PSLOG_KVFMT_CACHE_SIZE];
-  pslog_kvfmt_ptr_cache_entry *kvfmt_ptr_cache;
-  pslog_console_prefix_cache_entry
-      console_prefix_cache[PSLOG_CONSOLE_PREFIX_CACHE_SIZE];
+  unsigned short format_offsets[PSLOG_KVFMT_SLOTS];
+  size_t format_used;
+  unsigned char formats[3u * 1024u];
+  size_t prefix_count;
+  pslog_kvfmt_prefix prefixes[PSLOG_KVFMT_PREFIXES];
   pslog_double_cache_entry double_cache[PSLOG_DOUBLE_CACHE_SIZE];
 };
 
+/* Bound the entire shared object, including all caches, on every target. */
+typedef char pslog_shared_state_fits_cache_limit
+    [sizeof(pslog_shared_state) <= PSLOG_CACHE_LIMIT ? 1 : -1];
+
 typedef struct pslog_logger_impl {
+  pslog_logger api;
   pslog_shared_state *shared;
-  pslog_field *fields;
-  size_t field_count;
+  size_t prefix_bytes;
   char *field_prefix;
   size_t field_prefix_len;
   pslog_level min_level;
@@ -274,14 +277,15 @@ void pslog_buffer_finish_line(pslog_buffer *buffer);
 void pslog_buffer_flush(pslog_buffer *buffer);
 int pslog_buffer_reserve(pslog_buffer *buffer, size_t min_capacity);
 void pslog_buffer_lock_output(pslog_buffer *buffer);
-void pslog_buffer_unlock_output(pslog_buffer *buffer);
 
 void *pslog_malloc_internal(size_t size);
 void *pslog_calloc_internal(size_t count, size_t size);
 void *pslog_realloc_internal(void *ptr, size_t size);
 void pslog_free_internal(void *ptr);
 
-char *pslog_strdup_local(const char *text);
+void pslog_append_console_kvfmt_prefix(pslog_shared_state *shared,
+                                       pslog_buffer *buffer,
+                                       const pslog_kvfmt_field_spec *spec);
 void *pslog_memdup_local(const void *src, size_t len);
 void pslog_retain_shared(pslog_shared_state *shared);
 void pslog_release_shared(pslog_shared_state *shared);
@@ -292,8 +296,8 @@ void pslog_emit_console(pslog_logger_impl *impl, pslog_level level,
                         size_t count);
 void pslog_emit_console_kvfmt(pslog_logger_impl *impl, pslog_level level,
                               pslog_string_view msg,
-                              const pslog_kvfmt_cache_entry *entry,
-                              int saved_errno, va_list ap);
+                              const pslog_kvfmt_layout *entry, int saved_errno,
+                              va_list ap);
 void pslog_append_console_field_prefix(pslog_shared_state *shared,
                                        pslog_buffer *buffer,
                                        const pslog_field *fields, size_t count);
@@ -302,12 +306,11 @@ void pslog_emit_json(pslog_logger_impl *impl, pslog_level level,
                      size_t count);
 void pslog_emit_json_kvfmt(pslog_logger_impl *impl, pslog_level level,
                            pslog_string_view msg,
-                           const pslog_kvfmt_cache_entry *entry,
-                           int saved_errno, va_list ap);
+                           const pslog_kvfmt_layout *entry, int saved_errno,
+                           va_list ap);
 void pslog_append_json_field_prefix(pslog_shared_state *shared,
                                     pslog_buffer *buffer,
                                     const pslog_field *fields, size_t count);
-void pslog_write_buffer(pslog_shared_state *shared, pslog_buffer *buffer);
 void pslog_append_timestamp(pslog_shared_state *shared, pslog_buffer *buffer);
 void pslog_append_level_label(pslog_shared_state *shared, pslog_buffer *buffer,
                               pslog_level level);
@@ -320,9 +323,8 @@ size_t pslog_level_color_len(const pslog_shared_state *shared,
                              pslog_level level);
 const char *pslog_level_console_label(pslog_level level);
 size_t pslog_level_string_len(pslog_level level);
-int pslog_parse_kvfmt(pslog_shared_state *shared, pslog_field *fields,
-                      size_t *out_count, pslog_mode mode, const char *kvfmt,
-                      int saved_errno, va_list ap);
+int pslog_parse_kvfmt(pslog_field *fields, size_t *out_count, pslog_mode mode,
+                      const char *kvfmt, int saved_errno, va_list ap);
 const char *pslog_errno_string(int err, char *buffer, size_t buffer_size);
 int pslog_string_is_console_simple_internal(const char *text);
 pslog_logger *pslog_clone_with_fields(pslog_logger *log,

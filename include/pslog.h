@@ -155,7 +155,7 @@ typedef enum pslog_field_type {
  * loggers created with `with()` copy their attached fields into owned storage.
  */
 typedef struct pslog_bytes {
-  /** Start of the borrowed byte slice. */
+  /** Start of the borrowed byte slice. May be NULL only when len is zero. */
   const unsigned char *data;
   /** Length of `data` in bytes. */
   size_t len;
@@ -505,7 +505,9 @@ typedef struct pslog_config {
    * Internal line chunk size in bytes.
    *
    * Large entries are streamed in multiple writes instead of truncated.
-   * Set to zero to use `PSLOG_DEFAULT_LINE_BUFFER_CAPACITY`.
+   * Set to zero to use `PSLOG_DEFAULT_LINE_BUFFER_CAPACITY`. Larger chunks
+   * use the logger tree's heap budget during emission. If unavailable, the
+   * emitter falls back to the default chunk size.
    */
   size_t line_buffer_capacity;
   /** Minimum emitted level. Lower-priority events are dropped. */
@@ -564,6 +566,13 @@ typedef struct pslog_logger pslog_logger;
  * `with_level()`, or `with_level_field()` share the underlying sink but carry
  * their own static prefix state.
  *
+ * One root and all its live descendants share a 16 KiB heap budget. This
+ * includes at most 12 KiB of shared state and caches, plus the handles,
+ * encoded static fields, time format, native output adapters and any larger
+ * line buffers. Creation returns NULL on exhaustion. Destroying a logger
+ * releases its share. Default-size emission requires no heap allocation
+ * from libpslog, including the first use of a format.
+ *
  * Logging through shared logger trees is serialized internally, so concurrent
  * `log()/info()/infof()/...` calls from multiple threads are safe. Destruction
  * of the exact same `pslog_logger *` while another thread is still actively
@@ -617,9 +626,8 @@ struct pslog_logger {
    * `kvfmt`.
    *
    * This is the derived-logger counterpart to `infof`/`logf`: `kvfmt` is
-   * parsed once at derivation time, the resulting fields are stored on the
-   * child logger, and subsequent log calls reuse them as ordinary static
-   * fields.
+   * parsed once at derivation time. The child owns the encoded fields
+   * and reuses them on subsequent log calls.
    *
    * `kvfmt` uses the same `key=%verb` grammar as `logf`/`infof`/etc. For
    * example: `"service=%s attempt=%d ok=%b"`.

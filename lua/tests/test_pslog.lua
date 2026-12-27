@@ -466,4 +466,77 @@ do
   assert_contains(payload, '"lvl":"debug"', "missing env level override")
 end
 
+do
+  local chunks = {}
+  local log = pslog.new_json({
+    output = function(chunk) chunks[#chunks + 1] = chunk end,
+    no_color = true,
+    disable_timestamp = true,
+  })
+  local payload = string.rep("x", 2500)
+  local child = log:with("data", payload)
+  local ok, err = pcall(function() return log:with("more", payload) end)
+  assert_true(not ok, "siblings must share the logger budget")
+  assert_contains(err, "failed to create logger")
+  child:info("first")
+  assert_true(child:close())
+  local replacement = log:with("more", payload)
+  replacement:info("second")
+  local output = table.concat(chunks)
+  assert_contains(output, '"data":"' .. payload .. '"')
+  assert_contains(output, '"more":"' .. payload .. '"')
+  replacement:close()
+  -- Keep the userdata reachable so GC cannot mask a leaked native handle.
+  local closed = {}
+  for i = 1, 100 do
+    local logger = log:with("i", i)
+    logger:info("iteration")
+    assert_true(logger:close())
+    closed[i] = logger
+  end
+  assert_contains(table.concat(chunks), '"i":100')
+  assert_true(closed[1]:close())
+  assert_true(not pcall(closed[1].info, closed[1], "closed"))
+  log:close()
+end
+
+do
+  local chunks = {}
+  local log = pslog.new_json({
+    output = function(chunk) chunks[#chunks + 1] = chunk end,
+    no_color = true, disable_timestamp = true,
+  })
+  for _, count in ipairs({ 16, 17, 300 }) do
+    local fields, args = {}, {}
+    for i = 1, count do
+      local key = i % 2 == 0 and i or "k" .. i
+      local value = "v" .. i
+      fields[key] = value
+      args[2*i-1], args[2*i] = key, value
+    end
+    for _, form in ipairs({ "pairs", "table" }) do
+      chunks = {}
+      if form == "pairs" then
+        log:info("large", table.unpack(args))
+      else
+        log:log("info", "large", fields)
+      end
+      local line = table.concat(chunks)
+      for key, value in pairs(fields) do
+        assert_contains(line, '"' .. key .. '":"' .. value .. '"', form)
+      end
+    end
+    if count == 17 then
+      local child = log:with(fields)
+      fields = nil
+      collectgarbage("collect")
+      chunks = {}
+      child:info("copied")
+      assert_contains(table.concat(chunks), '"k17":"v17"')
+      assert_true(child:close())
+    end
+  end
+  assert_true(log:close())
+end
+
 print("lua pslog tests passed")

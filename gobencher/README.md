@@ -11,14 +11,12 @@ It exists for three jobs:
 - render the live elevator pitch chart that puts the Go, C, and embedded-Lua
   variants side by side where that comparison is meaningful
 
-## Important Disclaimer
+## What the comparison measures
 
-This suite is intentionally an **attempt** at comparing the Go and C implementations. It is not a recommendation to call `libpslog` from Go in production.
-
-The primary `*C` comparison path crosses the cgo boundary once per benchmark case and uses prebuilt native `pslog_field` data. That is the closest counterpart to the Go benchmark setup because the Go side also prebuilds `Entry.Keyvals` outside the timed loop. Real Go usage of a C logger would usually cross cgo on every log call, which adds large overhead. In practice:
-
-- use the Go logger from Go
-- use the C logger from C
+The Go runner prepares `Entry.Keyvals` outside the timed loop. The primary
+`*C` comparison uses prebuilt native `pslog_field` arrays and crosses the cgo
+boundary once per benchmark case. Use the per-call variants below to measure
+the cost of crossing that boundary on every event.
 
 ## Prerequisite
 
@@ -46,15 +44,9 @@ make elevatorpitch ELEVATORPITCH_ARGS='-duration=3s -interval=100ms -limit=512'
 make elevatorpitch ELEVATORPITCH_ARGS='-include-quill'
 ```
 
-From the repository root, `make bench-freeze-baseline` intentionally captures
-the current host’s C and Lua performance baselines, after the Go and host tests pass. Go-relative timings are informational.
-
-To compare against the automatically selected host baseline, run from the
-repository root:
-
-```sh
-make perf-gate
-```
+Run `make perf-gate` to check C and Lua against the registered
+[host baseline](../bench/README.md#host-baselines). Go-relative timings
+are informational.
 
 The Make targets use `scripts/local-go.sh` to select the host compilers and
 runtime. The wrapper reuses `build/go-cache` and `build/go-tmp` by default,
@@ -90,15 +82,14 @@ elevatorpitch behavior.
 
 ## How To Read The Results
 
-- Treat `*C` as the headline compare path.
-- Treat `*Ckvfmt` as the honest convenience-API compare for C `logf`/`kvfmt` against Go variadic keyvals.
-- Treat `*Cffi` as a diagnostic showing why per-call cgo is not a meaningful deployment model for logger-core comparison.
-- Treat `*Craw` as a diagnostic for C-side rebuilding semantics with the cgo cost paid once per benchmark case.
-- Treat `jsonLua` as an embedding compare, not a pure logger-core compare. It
-  measures the shipped Lua API plus the cost of running inside an embedded Lua
-  VM, while still using `libpslog` underneath.
-- Treat `jsonLiblogger` as a benchmark-only JSON comparison showing a simpler JSON logger, not a full peer for modern container-style structured JSONL workloads: Unix-seconds timestamps, no `with()` path for persistent structured fields, no color path, no native boolean field type, and much worse performance on the production-shaped benchmark.
-- Treat `jsonQuill` as a benchmark-only JSON comparison showing why Quill is not a first-class structured-JSON logger for modern container-style JSONL workloads: no `with()` path for persistent structured fields, `JsonSink` named arguments that are stringified internally instead of preserved as typed fields, a benchmark adapter that reconstructs typed JSON output so Quill pays the full cost of being forced into this class, and much worse performance on the production-shaped benchmark.
+Use `*C` for prebuilt fields and `*Ckvfmt` for the formatted API. Compare
+`*Cprepared` with `*C` to see the effect of a cgo call per event. Compare
+`*Craw` with `*C` to measure the cost of constructing dynamic fields in C.
+The `jsonLua` results include the embedded VM and callback sink.
+
+The optional [liblogger](../bench/README.md#optional-liblogger-compare)
+and [Quill](../bench/README.md#optional-quill-compare) comparisons include
+the adapters' field conversions. Both send static fields on each event.
 
 ## Elevator Pitch
 

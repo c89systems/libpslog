@@ -1,4 +1,3 @@
 dist/ export-ignore
 build/ export-ignore
-performance-logs/*.txt export-ignore
-performance-logs/baselines/ export-ignore
+performance-logs/ export-ignore

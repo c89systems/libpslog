@@ -1,5 +1,7 @@
 /build/
 /dist/
+/performance-logs/*
+!/performance-logs/baselines/
 /gobencher/benchmark/production_data_generated.go
 /gobencher/benchmark/cpslog_kvfmt_generated.go
 *.out

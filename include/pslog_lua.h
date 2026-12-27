@@ -120,7 +120,8 @@ PSLOG_API int pslog_lua_ref_logger(lua_State *L, int index,
 /**
  * Release a retained Lua logger reference and its helper-owned derived logger.
  *
- * The borrowed Lua logger is never destroyed by this function. NULL is allowed.
+ * The last reference releases a closed logger unless a borrowed view still
+ * ties its lifetime to the userdata. NULL is allowed.
  */
 PSLOG_API void pslog_lua_unref_logger(pslog_lua_logger_ref *ref);
 

@@ -58,13 +58,15 @@ int main(void) {
     fputs("failed to derive logger\n", stderr);
     return 1;
   }
+  root->destroy(root);
+  child->infof(child, "formatted", "attempt=%d", 7);
   event_field = pslog_i64("request", 42);
   child->info(child, "facade-memory-check", &event_field, 1u);
   child->destroy(child);
-  root->destroy(root);
 
   if (strstr(sink.data, "\"msg\":\"facade-memory-check\"") == NULL ||
       strstr(sink.data, "\"service\":\"valgrind\"") == NULL ||
+      strstr(sink.data, "\"attempt\":7") == NULL ||
       strstr(sink.data, "\"request\":42") == NULL) {
     fputs("unexpected facade output\n", stderr);
     return 1;

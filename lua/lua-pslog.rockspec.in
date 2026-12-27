@@ -1,8 +1,7 @@
 package = "lua-pslog"
 version = "@VERSION@-1"
 source = {
-  url = "@SOURCE_URL@",
-@SOURCE_TAG_LINE@
+  url = "https://github.com/c89systems/libpslog/releases/download/v@VERSION@/lua-pslog-@VERSION@.tar.gz",
 }
 description = {
   summary = "Lua binding for libpslog",

@@ -4,7 +4,7 @@
 
 ![libpslog_demo](demo.gif)
 
-`libpslog` is the C port of the Go [pkt.systems/pslog](https://github.com/sa6mwa/pslog) logger and aims to preserve the same overall product shape: console and JSON output, strong structured logging support, careful control over allocations, aggressive benchmarking, and output semantics that are close to the Go implementation. The Go variant is already one of the fastest loggers in that ecosystem; `libpslog` brings the same performance-first design to C while exposing a C-shaped API.
+`libpslog` is the C port of the Go [pkt.systems/pslog](https://github.com/sa6mwa/pslog) logger. It supports structured console and JSON output, typed fields and derived loggers that share a bounded heap budget.
 
 ![libpslog elevator pitch](elevatorpitch.gif)
 
@@ -393,7 +393,7 @@ package also reads its manifest and files from `HEAD`.
 | `make release` | Verify final release identity, clean generated state and run the same pipeline as prerelease. |
 
 Run coverage separately with `make coverage`. The performance gate needs a
-registered [host baseline](performance-logs/README.md). Release workflows
+registered [host baseline](bench/README.md#host-baselines). Release workflows
 reject the developer compiler override.
 
 Before cleanup, `make release` requires a clean worktree on the resolved
@@ -489,7 +489,7 @@ ctest --preset aarch64-linux-gnu-release
 cmake --build build/aarch64-linux-gnu-release --target package-archive
 ```
 
-Each target archive in `dist/` now contains the public headers, the shared
+Each target archive in `dist/` contains the public headers, the shared
 library, and the static library for that target variant.
 
 After the full matrix runs, `dist/` also contains `libpslog-<version>-CHECKSUMS`
@@ -498,40 +498,17 @@ itself. The listed filenames are bare archive names, not `dist/...` paths.
 
 ## Benchmarks
 
-There are two benchmark layers:
+Run `make benchmarks-c` for the C workloads or `make benchmarks-gobencher` for
+the Go, C and embedded Lua comparisons. Both use the same production dataset.
+The optional liblogger and Quill adapters cover JSON output only.
 
-- pure C benchmarks in [bench](bench)
-- Go-vs-C comparison harness in [gobencher](gobencher)
+`make perf-gate` checks C and Lua timings against the registered host baseline.
+Go-relative timings are informational. Use `make bench-freeze-baseline` only
+when intentionally creating or replacing the reference measurements.
 
-Useful commands:
-
-```sh
-make benchmarks-c
-make perf-gate
-make bench-freeze-baseline
-```
-
-`make perf-gate` compares the fastest result from five pinned C samples for
-each metric with this host's baseline. Set `PSLOG_PERF_C_SAMPLES` to change the
-sample count when measuring on a controlled machine.
-
-The benchmark suite covers:
-
-- fixed synthetic workloads
-- production-shaped workloads
-- prebuilt field-array paths
-- per-call field rebuild paths
-- `with()`-based production shapes
-- `kvfmt` convenience paths
-- optional benchmark-only `liblogger` comparison on JSON
-- optional benchmark-only `Quill` comparison on JSON
-
-The external comparisons are intentionally scoped:
-
-- `liblogger` is kept only as a simple JSON baseline. It emits JSON, but it is still not a full peer for modern container-style structured JSONL workloads: no `with()`-style persistent fields, no native boolean field type, and a narrower JSON surface than `libpslog`. It is also far slower on the production-shaped benchmark, so this is not just a feature gap.
-- `Quill` is kept only as an opt-in negative comparison. Its `JsonSink` is not first-class structured JSON for modern container-style JSONL logging: it does not preserve typed structured fields, it stringifies named arguments internally, and it lacks persistent structured-field attachment. It is also far slower on the production-shaped benchmark once forced into this workload class. If you are evaluating JSON loggers for Kubernetes, serverless, or other container-first workloads, do not treat Quill's `JsonSink` as the same kind of JSON logging product as `libpslog`.
-
-See [bench/README.md](bench/README.md) and [gobencher/README.md](gobencher/README.md) for naming and interpretation details.
+See the [benchmark guide](bench/README.md) for workload definitions, host
+selection and tolerances, and the [Go harness guide](gobencher/README.md)
+for cgo overhead and the live comparison chart.
 
 ## Environment Configuration
 
@@ -567,7 +544,9 @@ log->destroy(log);
 
 - Shared logging through the same logger tree is thread-safe.
 - `infof/debugf/...` do structured `kvfmt`; they are not `printf` message formatters.
-- Normal emission stays allocation-free on the hot path for ordinary line sizes.
+- With the default 1 KiB chunk size, the C emitter makes no heap allocations, even for a new format or a line spanning multiple chunks. Formats that do not fit the cache are parsed per call.
+- A root and all its live descendants share **16 KiB of heap space** for C core allocations. Shared state, including all caches, takes at most **12 KiB** of that total. The rest covers logger handles, the time format, native output adapters, encoded static fields and any larger line buffers. Allocator overhead, caller-owned sinks and language runtime allocations are separate. The [Lua binding](lua/README.md) retains no per-logger field array and uses temporary Lua storage for calls with more than 16 fields.
+- Check every constructor and derivation for `NULL`. Destroying a logger frees its share of the budget. A large configured chunk that cannot fit falls back to the default chunk size.
 - Long lines are streamed in chunks instead of truncated.
 - Trusted strings are explicit. Untrusted strings are escaped normally.
 - Each SDK includes public headers and both static and shared libraries (`.so` on Linux, `.dylib` on macOS).

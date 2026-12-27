@@ -1,9 +1,10 @@
 function(pslog_check_documentation_links root page)
     file(READ "${page}" markdown)
-    string(REGEX MATCHALL "]\\([^ )]+\\)" links "${markdown}")
+    # Keep both brackets so CMake splits adjacent matches into separate list items.
+    string(REGEX MATCHALL "\\[[^]\n]*\\]\\([^ )]+\\)" links "${markdown}")
     get_filename_component(directory "${page}" DIRECTORY)
     foreach(link IN LISTS links)
-        string(REGEX REPLACE "^]\\(([^)#]+).*\\)$" "\\1" destination "${link}")
+        string(REGEX REPLACE "^\\[[^]]*\\]\\(([^)#]+).*\\)$" "\\1" destination "${link}")
         if(destination STREQUAL link OR destination MATCHES "^[a-zA-Z]+:")
             continue()
         endif()

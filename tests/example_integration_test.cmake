@@ -124,6 +124,28 @@ if(NOT skip_execution)
     if(NOT single_header_run_result EQUAL 0)
         message(FATAL_ERROR "compiled single-header example exited with status ${single_header_run_result}")
     endif()
+
+    # On a 64-bit host the root fits this time format, but a second handle
+    # would exceed the family budget. The example must still emit its message.
+    string(REPEAT "x" 3692 long_format)
+    string(REPEAT "x" 16384 oversized_format)
+    foreach(binary IN ITEMS "${library_binary}" "${single_header_binary}")
+        execute_process(
+            COMMAND "${CMAKE_COMMAND}" -E env "LOG_TIME_FORMAT=${long_format}"
+                LOG_DISABLE_TIMESTAMP=true LOG_OUTPUT=stdout ${example_run_command} "${binary}"
+            OUTPUT_VARIABLE output RESULT_VARIABLE result)
+        if(NOT result STREQUAL "0" OR NOT output MATCHES "logger from env")
+            message(FATAL_ERROR "Environment example failed with a long time format: ${binary} (${result})")
+        endif()
+        execute_process(
+            COMMAND "${CMAKE_COMMAND}" -E env "LOG_TIME_FORMAT=${oversized_format}"
+                LOG_DISABLE_TIMESTAMP=true LOG_OUTPUT=stdout ${example_run_command} "${binary}"
+            OUTPUT_VARIABLE output ERROR_VARIABLE error RESULT_VARIABLE result)
+        if(NOT result STREQUAL "0" OR output MATCHES "logger from env"
+            OR NOT error MATCHES "Unable to create logger from LOG_ settings")
+            message(FATAL_ERROR "Environment example mishandled budget exhaustion: ${binary} (${result})")
+        endif()
+    endforeach()
 endif()
 
 file(REMOVE_RECURSE "${test_root}")
