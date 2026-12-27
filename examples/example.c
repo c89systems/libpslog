@@ -195,11 +195,11 @@ static void example_kvfmt(void) {
 static void example_env(void) {
   pslog_config seed;
   pslog_logger *log;
-  pslog_logger *next;
 
   puts("== pslog_new_from_env() ==");
 
   pslog_default_config(&seed);
+  seed.with_level_field = 1;
   seed.output = pslog_output_from_fp(stdout, 0);
   setenv("LOG_MODE", "json", 1);
   setenv("LOG_LEVEL", "trace", 1);
@@ -208,11 +208,10 @@ static void example_env(void) {
 
   log = pslog_new_from_env("LOG_", &seed);
   if (log != NULL) {
-    next = log->with_level_field(log);
-    log->destroy(log);
-    log = next;
     log->debugf(log, "logger from env", "source=%s ok=%b", "env", 1);
     log->destroy(log);
+  } else {
+    fputs("Unable to create logger from LOG_ settings.\n", stderr);
   }
 
   unsetenv("LOG_MODE");
