@@ -24,7 +24,6 @@ LUA_RELEASE_STAGE_NAME := lua-pslog-$(LUA_RELEASE_VERSION)
 LUA_RELEASE_STAGE_DIR := $(LUA_RELEASE_PACK_DIR)/$(LUA_RELEASE_STAGE_NAME)
 LUA_RELEASE_STAGE_SCRIPT := lua/scripts/stage_release_sources.sh
 LUA_RELEASE_SOURCE_TARBALL := $(LUA_DIST_DIR)/$(LUA_RELEASE_STAGE_NAME).tar.gz
-LUA_RELEASE_PACK_ROCKSPEC := $(LUA_RELEASE_PACK_DIR)/lua-pslog-$(LUA_RELEASE_VERSION)-1.rockspec
 LUA_RELEASE_ROCK := $(LUA_DIST_DIR)/lua-pslog-$(LUA_RELEASE_VERSION)-1.src.rock
 LUA_ROCK_TREE := build/luarocks
 LUA_ROCKSPEC := $(LUA_ROCK_TREE)/lua-pslog-$(LUA_RELEASE_VERSION)-1.rockspec
@@ -369,16 +368,13 @@ $(LUA_RELEASE_STAGE_DIR): FORCE $(LUA_SDK_STAMP) | $(LUA_RELEASE_PACK_DIR)
 $(LUA_RELEASE_ROCKSPEC): $(LUA_RELEASE_STAGE_DIR) Makefile | lua-release-dist $(LUA_DIST_DIR)
 	cd "$(LUA_RELEASE_STAGE_DIR)" && ./lua/scripts/render_release_rockspec.sh "$(LUA_RELEASE_VERSION)" "$(CURDIR)/$@"
 
-$(LUA_RELEASE_PACK_ROCKSPEC): Makefile $(LUA_RELEASE_STAGE_DIR)
-	cd "$(LUA_RELEASE_STAGE_DIR)" && ./lua/scripts/render_release_rockspec.sh "$(LUA_RELEASE_VERSION)" "../$(notdir $(LUA_RELEASE_PACK_ROCKSPEC))" "file://$(notdir $(LUA_RELEASE_SOURCE_TARBALL))" ""
-
 $(LUA_RELEASE_SOURCE_TARBALL): $(LUA_RELEASE_STAGE_DIR) cmake/pslog_archive.cmake | lua-release-dist $(LUA_DIST_DIR)
 	cmake "-DPSLOG_ROOT=$(CURDIR)" "-DPSLOG_ARCHIVE=$(CURDIR)/$@" \
 		"-DPSLOG_ARCHIVE_PARENT=$(CURDIR)/$(LUA_RELEASE_PACK_DIR)" \
 		"-DPSLOG_ARCHIVE_ENTRY=$(LUA_RELEASE_STAGE_NAME)" -P cmake/pslog_archive.cmake
 
-$(LUA_RELEASE_ROCK): $(LUA_RELEASE_PACK_ROCKSPEC) $(LUA_RELEASE_ROCKSPEC) $(LUA_RELEASE_SOURCE_TARBALL) lua/scripts/pack_source_rock.sh
-	./lua/scripts/pack_source_rock.sh "$(LUA_ROCKS)" "$(CURDIR)/$(LUA_RELEASE_PACK_ROCKSPEC)" "$(CURDIR)/$(LUA_RELEASE_SOURCE_TARBALL)" "$(CURDIR)/$@"
+$(LUA_RELEASE_ROCK): $(LUA_RELEASE_ROCKSPEC) $(LUA_RELEASE_SOURCE_TARBALL) lua/scripts/pack_source_rock.sh
+	./lua/scripts/pack_source_rock.sh "$(LUA_ROCKS)" "$(CURDIR)/$(LUA_RELEASE_ROCKSPEC)" "$(CURDIR)/$(LUA_RELEASE_SOURCE_TARBALL)" "$(CURDIR)/$@"
 
 lua-rock: $(LUA_ROCK_STAMP)
 
@@ -389,7 +385,7 @@ prepare-gobencher-data: lua-rock $(GO_PRODUCTION_DATASET) $(GO_CKVFMT_WRAPPERS)
 
 $(LUA_ROCKSPEC): $(LUA_ROCK_SOURCES)
 	mkdir -p "$(LUA_ROCK_TREE)"
-	./lua/scripts/render_release_rockspec.sh "$(LUA_RELEASE_VERSION)" "$(LUA_ROCKSPEC)" "git+file://$(CURDIR)"
+	./lua/scripts/render_release_rockspec.sh "$(LUA_RELEASE_VERSION)" "$(LUA_ROCKSPEC)"
 
 $(LUA_STAGED_LUA_DEPS): FORCE
 	./scripts/configure_cmake.sh --source cmake/lua --build build/lua-runtime --target host -- -DCMAKE_BUILD_TYPE=Release

@@ -774,7 +774,14 @@ install(FILES "${PSLOG_PACKAGE_METADATA_DIR}/pslog.pc" DESTINATION lib/pkgconfig
 install(FILES "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfig.cmake"
     "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersion.cmake" DESTINATION lib/cmake/pslog)
 install(FILES LICENSE examples/example.c DESTINATION share/doc/libpslog)
-install(FILES cmake/README.sdk.md DESTINATION share/doc/libpslog RENAME README.md)
+# The guide is read both in the source tree and under share/doc/libpslog.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS cmake/README.sdk.md)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/cmake/README.sdk.md" sdk_guide)
+string(REPLACE "](../include/" "](../../../include/" sdk_guide "${sdk_guide}")
+string(REPLACE "](../examples/" "](" sdk_guide "${sdk_guide}")
+string(REPLACE "](../LICENSE)" "](LICENSE)" sdk_guide "${sdk_guide}")
+file(CONFIGURE OUTPUT "${PSLOG_PACKAGE_METADATA_DIR}/README.md" CONTENT "${sdk_guide}" @ONLY)
+install(FILES "${PSLOG_PACKAGE_METADATA_DIR}/README.md" DESTINATION share/doc/libpslog)
 
 if(CMAKE_CURRENT_BINARY_DIR STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/build/host")
     add_custom_command(
@@ -789,7 +796,7 @@ if(CMAKE_CURRENT_BINARY_DIR STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/build/host")
         DEPENDS pslog_shared pslog_static include/pslog.h "${PSLOG_GENERATED_VERSION_HEADER}"
             "${PSLOG_PACKAGE_METADATA_DIR}/pslog.pc" "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfig.cmake"
             "${PSLOG_PACKAGE_METADATA_DIR}/pslogConfigVersion.cmake"
-            LICENSE examples/example.c cmake/README.sdk.md
+            LICENSE examples/example.c "${PSLOG_PACKAGE_METADATA_DIR}/README.md"
         VERBATIM)
     add_custom_target(stage-lua-sdk DEPENDS "${PSLOG_LUA_SDK_PREFIX}/.installed.stamp")
 endif()

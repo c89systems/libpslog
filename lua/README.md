@@ -555,7 +555,9 @@ consumers. The local rock lives in `build/luarocks`.
 ## Release verification
 
 In the full checkout, `make release-lua-artifacts` builds the source tarball,
-rockspec and source rock from committed inputs. The Linux release matrix
+rockspec and source rock from committed inputs. The standalone rockspec and
+the copy inside the rock both reference the public release tarball. The
+source rock bundles that tarball for local installation. The Linux release matrix
 runs `make verify-lua-artifacts` with those files, the matching x86-64 glibc
 SDK archive and its producing build in `build/x86_64-linux-gnu-release`.
 It unpacks the rock, installs it against the extracted SDK, loads the

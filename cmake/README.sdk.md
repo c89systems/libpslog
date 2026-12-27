@@ -1,8 +1,8 @@
 # libpslog C SDK
 
 Use a compiler and runtime matching the target in the archive name. The SDK
-includes the [public C89 API](../../../include/pslog.h), [example](example.c),
-[MIT license](LICENSE), static library and shared library. Keep the directory
+includes the [public C89 API](../include/pslog.h), [example](../examples/example.c),
+[MIT license](../LICENSE), static library and shared library. Keep the directory
 layout intact when relocating the SDK.
 
 ## CMake
