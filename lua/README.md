@@ -220,6 +220,12 @@ worker:info("ready")
 `with(...)` does not mutate the receiver. This matches the mental model used by
 the Go logger and keeps logger derivation explicit.
 
+A root and all its descendants share a 128 KiB native heap budget, including
+at most 16 KiB of shared state and caches. Each child owns its encoded static
+fields. A derivation that exceeds the budget raises `failed to create logger`.
+Release references to unused children so Lua can collect them. Lua objects
+and caller-owned outputs have their own memory costs.
+
 ### `log:with_level(level)`
 
 Returns a child logger with a different minimum enabled level.

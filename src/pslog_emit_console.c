@@ -1,26 +1,18 @@
 #include "pslog_internal.h"
 
+static int pslog_console_key_equal(const char *a, const char *b, size_t len) {
+  if (len >= 4u && len <= 8u) {
+    return memcmp(a, b, 4u) == 0 && memcmp(a + len - 4u, b + len - 4u, 4u) == 0;
+  }
+  return memcmp(a, b, len) == 0;
+}
+
 static int pslog_console_prefix_add(size_t *total, size_t add, size_t limit) {
   if (total == NULL || *total > limit || add > limit - *total) {
     return 0;
   }
   *total += add;
   return 1;
-}
-
-static int pslog_console_key_equal(const char *left, const char *right,
-                                   size_t len) {
-  size_t i;
-
-  if (len <= 16u) {
-    for (i = 0u; i < len; ++i) {
-      if (left[i] != right[i]) {
-        return 0;
-      }
-    }
-    return 1;
-  }
-  return memcmp(left, right, len) == 0;
 }
 
 #define PSLOG_APPEND_CONSOLE_VALUE_RAW_FAST(buffer, field)                     \
@@ -193,10 +185,10 @@ static int pslog_console_key_equal(const char *left, const char *right,
 #define PSLOG_APPEND_CONSOLE_FIELD_FALLBACK_FAST(shared, buffer, field)        \
   do {                                                                         \
     if ((field) != NULL && (field)->key != NULL && (field)->key_len > 0u) {    \
-      PSLOG_BUFFER_APPEND_CHAR_FAST((buffer), ' ');                            \
       PSLOG_APPLY_COLOR_FAST((buffer), (shared)->palette->reset,               \
                              (shared)->palette_reset_len,                      \
                              (shared)->color_enabled);                         \
+      PSLOG_BUFFER_APPEND_CHAR_FAST((buffer), ' ');                            \
       PSLOG_APPLY_COLOR_FAST((buffer), (shared)->palette->key,                 \
                              (shared)->palette_key_len,                        \
                              (shared)->color_enabled);                         \
@@ -214,13 +206,10 @@ static void pslog_append_console_field_set(pslog_logger_impl *impl,
                                            pslog_buffer *buffer,
                                            const pslog_field *fields,
                                            size_t count);
-static void pslog_append_console_kvfmt_fields(
-    pslog_shared_state *shared, pslog_buffer *buffer,
-    const pslog_kvfmt_cache_entry *entry, int saved_errno, va_list ap);
-static void
-pslog_append_console_kvfmt_prefix(pslog_shared_state *shared,
-                                  pslog_buffer *buffer,
-                                  const pslog_kvfmt_field_spec *spec);
+static void pslog_append_console_kvfmt_fields(pslog_shared_state *shared,
+                                              pslog_buffer *buffer,
+                                              const pslog_kvfmt_layout *entry,
+                                              int saved_errno, va_list ap);
 #if defined(PSLOG_TEST_HOOKS)
 static void pslog_console_cache_lock(pslog_shared_state *shared);
 static void pslog_console_cache_unlock(pslog_shared_state *shared);
@@ -242,9 +231,9 @@ static void pslog_append_console_message_prefix(pslog_shared_state *shared,
   if (shared == NULL || buffer == NULL) {
     return;
   }
-  if (shared->console_message_prefix_len > 0u) {
-    PSLOG_BUFFER_APPEND_N_FAST(buffer, shared->console_message_prefix,
-                               shared->console_message_prefix_len);
+  if (shared->encoder.console.message_prefix_len > 0u) {
+    PSLOG_BUFFER_APPEND_N_FAST(buffer, shared->encoder.console.message_prefix,
+                               shared->encoder.console.message_prefix_len);
     return;
   }
   PSLOG_BUFFER_APPEND_CHAR_FAST(buffer, ' ');
@@ -277,9 +266,6 @@ void pslog_emit_console(pslog_logger_impl *impl, pslog_level level,
   if (impl->field_prefix != NULL && impl->field_prefix_len > 0u) {
     PSLOG_BUFFER_APPEND_N_FAST(&buffer, impl->field_prefix,
                                impl->field_prefix_len);
-  } else if (impl->field_count > 0u) {
-    pslog_append_console_field_set(impl, &buffer, impl->fields,
-                                   impl->field_count);
   }
   if (count > 0u) {
     pslog_append_console_field_set(impl, &buffer, fields, count);
@@ -301,13 +287,13 @@ void pslog_emit_console(pslog_logger_impl *impl, pslog_level level,
   pslog_buffer_finish_line(&buffer);
   pslog_write_buffer(impl->shared, &buffer);
   pslog_buffer_unlock_output(&buffer);
-  PSLOG_BUFFER_DESTROY_FAST(&buffer);
+  pslog_buffer_destroy(&buffer);
 }
 
 void pslog_emit_console_kvfmt(pslog_logger_impl *impl, pslog_level level,
                               pslog_string_view msg,
-                              const pslog_kvfmt_cache_entry *entry,
-                              int saved_errno, va_list ap) {
+                              const pslog_kvfmt_layout *entry, int saved_errno,
+                              va_list ap) {
   pslog_buffer buffer;
   pslog_field level_field;
 
@@ -332,9 +318,6 @@ void pslog_emit_console_kvfmt(pslog_logger_impl *impl, pslog_level level,
   if (impl->field_prefix != NULL && impl->field_prefix_len > 0u) {
     PSLOG_BUFFER_APPEND_N_FAST(&buffer, impl->field_prefix,
                                impl->field_prefix_len);
-  } else if (impl->field_count > 0u) {
-    pslog_append_console_field_set(impl, &buffer, impl->fields,
-                                   impl->field_count);
   }
   pslog_append_console_kvfmt_fields(impl->shared, &buffer, entry, saved_errno,
                                     ap);
@@ -355,7 +338,7 @@ void pslog_emit_console_kvfmt(pslog_logger_impl *impl, pslog_level level,
   pslog_buffer_finish_line(&buffer);
   pslog_write_buffer(impl->shared, &buffer);
   pslog_buffer_unlock_output(&buffer);
-  PSLOG_BUFFER_DESTROY_FAST(&buffer);
+  pslog_buffer_destroy(&buffer);
 }
 
 void pslog_append_console_field_prefix(pslog_shared_state *shared,
@@ -368,7 +351,7 @@ void pslog_append_console_field_prefix(pslog_shared_state *shared,
     return;
   }
   for (i = 0u; i < count; ++i) {
-    pslog_append_console_field_cached(shared, buffer, fields + i);
+    PSLOG_APPEND_CONSOLE_FIELD_FALLBACK_FAST(shared, buffer, fields + i);
   }
 }
 
@@ -376,27 +359,37 @@ static void pslog_append_console_field_set(pslog_logger_impl *impl,
                                            pslog_buffer *buffer,
                                            const pslog_field *fields,
                                            size_t count) {
-  pslog_append_console_field_prefix(impl->shared, buffer, fields, count);
+  size_t i;
+  for (i = 0u; i < count; ++i) {
+    pslog_append_console_field_cached(impl->shared, buffer, fields + i);
+  }
 }
 
-static void pslog_append_console_kvfmt_fields(
-    pslog_shared_state *shared, pslog_buffer *buffer,
-    const pslog_kvfmt_cache_entry *entry, int saved_errno, va_list ap) {
+static void pslog_append_console_kvfmt_fields(pslog_shared_state *shared,
+                                              pslog_buffer *buffer,
+                                              const pslog_kvfmt_layout *entry,
+                                              int saved_errno, va_list ap) {
   const pslog_kvfmt_field_spec *spec;
   const char *string_value;
   pslog_field errno_field;
+  pslog_kvfmt_arg_type type;
   size_t i;
 
   if (shared == NULL || buffer == NULL || entry == NULL) {
     return;
   }
   for (i = 0u; i < entry->field_count; ++i) {
-    spec = &entry->fields[i];
-    if (spec->key == NULL || spec->key_len == 0u) {
-      continue;
+    if (entry->prefix_ids != NULL) {
+      const pslog_kvfmt_prefix *prefix =
+          &shared->prefixes[entry->prefix_ids[i]];
+      PSLOG_BUFFER_APPEND_N_FAST(buffer, prefix->data, prefix->len);
+      type = (pslog_kvfmt_arg_type)prefix->arg_type;
+    } else {
+      spec = &entry->fields[i];
+      pslog_append_console_kvfmt_prefix(shared, buffer, spec);
+      type = spec->arg_type;
     }
-    pslog_append_console_kvfmt_prefix(shared, buffer, spec);
-    switch (spec->arg_type) {
+    switch (type) {
     case PSLOG_KVFMT_ARG_STRING:
       string_value = va_arg(ap, const char *);
       pslog_buffer_append_console_string(
@@ -429,8 +422,8 @@ static void pslog_append_console_kvfmt_fields(
       }
       break;
     case PSLOG_KVFMT_ARG_ERRNO:
-      errno_field.key = spec->key;
-      errno_field.key_len = spec->key_len;
+      errno_field.key = NULL;
+      errno_field.key_len = 0u;
       errno_field.value_len = 0u;
       errno_field.type = PSLOG_FIELD_ERRNO;
       errno_field.trusted_key = 1u;
@@ -445,22 +438,15 @@ static void pslog_append_console_kvfmt_fields(
   }
 }
 
-static void
-pslog_append_console_kvfmt_prefix(pslog_shared_state *shared,
-                                  pslog_buffer *buffer,
-                                  const pslog_kvfmt_field_spec *spec) {
+void pslog_append_console_kvfmt_prefix(pslog_shared_state *shared,
+                                       pslog_buffer *buffer,
+                                       const pslog_kvfmt_field_spec *spec) {
   const char *value_color;
   size_t value_color_len;
 
   if (shared == NULL || buffer == NULL || spec == NULL) {
     return;
   }
-  if (spec->console_prefix_len > 0u) {
-    PSLOG_BUFFER_APPEND_N_FAST(buffer, spec->console_prefix,
-                               spec->console_prefix_len);
-    return;
-  }
-
   value_color = "";
   value_color_len = 0u;
   if (shared->color_enabled) {
@@ -540,29 +526,34 @@ pslog_resolve_console_prefix(pslog_shared_state *shared,
     return NULL;
   }
 
-  slot = ((((size_t)(const void *)field->key) >> 4u) ^
-          ((size_t)field->type << 3u) ^ field->key_len) %
+  if (field->key_len >= PSLOG_CONSOLE_PREFIX_INLINE_CAPACITY) {
+    return NULL;
+  }
+  slot = ((unsigned char)field->key[0] * 31u + field->key_len * 7u +
+          (unsigned char)field->key[field->key_len - 1u]) %
          PSLOG_CONSOLE_PREFIX_CACHE_SIZE;
   selected_index = slot;
-  entry = NULL;
+  index = slot;
   for (probe = 0u; probe < PSLOG_CONSOLE_PREFIX_CACHE_PROBE; ++probe) {
-    index = (slot + probe) % PSLOG_CONSOLE_PREFIX_CACHE_SIZE;
-    if (shared->console_prefix_cache[index].key == field->key &&
-        shared->console_prefix_cache[index].type == field->type &&
-        shared->console_prefix_cache[index].key_len == field->key_len &&
-        pslog_console_key_equal(shared->console_prefix_cache[index].key_copy,
-                                field->key, field->key_len)) {
-      return &shared->console_prefix_cache[index];
+    entry = &shared->encoder.console.prefix_cache[index];
+    if (entry->type == field->type && entry->key_len == field->key_len &&
+        pslog_console_key_equal(
+            entry->prefix + 1u +
+                (shared->color_enabled
+                     ? shared->palette_reset_len + shared->palette_key_len
+                     : 0u),
+            field->key, field->key_len)) {
+      return entry;
     }
-    if (entry == NULL && shared->console_prefix_cache[index].key == NULL) {
-      entry = &shared->console_prefix_cache[index];
+    if (entry->key_len == 0u) {
       selected_index = index;
       break;
     }
+    if (++index == PSLOG_CONSOLE_PREFIX_CACHE_SIZE) {
+      index = 0u;
+    }
   }
-  if (entry == NULL) {
-    entry = &shared->console_prefix_cache[selected_index];
-  }
+  entry = &shared->encoder.console.prefix_cache[selected_index];
 
   if (!field->trusted_key && memchr(field->key, '\0', field->key_len) != NULL) {
     return NULL;
@@ -619,11 +610,8 @@ pslog_resolve_console_prefix(pslog_shared_state *shared,
     entry->prefix[entry->prefix_len++] = '=';
   }
   entry->prefix[entry->prefix_len] = '\0';
-  entry->key = field->key;
-  entry->key_len = field->key_len;
-  entry->type = field->type;
-  memcpy(entry->key_copy, field->key, field->key_len);
-  entry->key_copy[field->key_len] = '\0';
+  entry->key_len = (unsigned char)field->key_len;
+  entry->type = (unsigned char)field->type;
   return entry;
 }
 
@@ -657,7 +645,15 @@ static void pslog_append_console_field_cached(pslog_shared_state *shared,
   }
   prefix = pslog_resolve_console_prefix(shared, field);
   if (prefix != NULL) {
-    PSLOG_BUFFER_APPEND_N_FAST(buffer, prefix->prefix, prefix->prefix_len);
+    if (buffer->capacity - buffer->len >= sizeof(prefix->prefix)) {
+      /* A fixed-size copy includes the terminator. Only prefix_len bytes are
+       * emitted. */
+      memcpy(buffer->data + buffer->len, prefix->prefix,
+             sizeof(prefix->prefix));
+      buffer->len += prefix->prefix_len;
+    } else {
+      PSLOG_BUFFER_APPEND_N_FAST(buffer, prefix->prefix, prefix->prefix_len);
+    }
     PSLOG_APPEND_CONSOLE_VALUE_RAW_FAST(buffer, field);
     return;
   }

@@ -121,10 +121,6 @@ static void pslog_logger_panicf_view(pslog_logger *log, pslog_string_view msg,
                                      const char *kvfmt, ...);
 
 static pslog_logger *pslog_allocate_logger(pslog_shared_state *shared);
-static int pslog_copy_fields(pslog_field **out_fields, size_t *out_count,
-                             const pslog_field *base_fields, size_t base_count,
-                             const pslog_field *new_fields, size_t new_count);
-static void pslog_free_fields(pslog_field *fields, size_t count);
 static int pslog_parse_bool_value(const char *text, int *value);
 static int pslog_parse_mode_value(const char *text, pslog_mode *mode);
 static int pslog_parse_file_mode(const char *text, int *mode);
@@ -140,22 +136,10 @@ static size_t pslog_utf8_sequence_len_n(const unsigned char *cursor,
 static int pslog_string_is_ascii_trusted_measure(const char *text,
                                                  size_t *len_out);
 static int pslog_string_is_trusted_measure(const char *text, size_t *len_out);
-static unsigned long pslog_kvfmt_hash(const char *kvfmt);
-static int pslog_parse_kvfmt_layout(pslog_kvfmt_cache_entry *entry,
-                                    const char *kvfmt, int own_storage);
-static int pslog_materialize_kvfmt_fields(const pslog_kvfmt_cache_entry *entry,
+static int pslog_materialize_kvfmt_fields(const pslog_kvfmt_layout *entry,
                                           pslog_field *fields,
                                           size_t *out_count, pslog_mode mode,
                                           int saved_errno, va_list ap);
-static int pslog_resolve_kvfmt_entry(pslog_shared_state *shared,
-                                     const char *kvfmt,
-                                     pslog_kvfmt_cache_entry *local_entry,
-                                     const pslog_kvfmt_cache_entry **out_entry);
-static size_t
-pslog_estimate_field_prefix_capacity(const pslog_field *fields, size_t count,
-                                     pslog_mode mode, int color_enabled,
-                                     const pslog_shared_state *shared);
-static int pslog_build_field_prefix(pslog_logger_impl *impl);
 static pslog_non_finite_float_policy
 pslog_normalize_non_finite_float_policy(pslog_non_finite_float_policy policy);
 static int pslog_size_add(size_t lhs, size_t rhs, size_t *out);
@@ -167,12 +151,8 @@ static int pslog_double_is_inf(double value);
 static size_t pslog_cstr_len_or_zero(const char *text);
 static int pslog_string_is_console_simple_measure(const char *text,
                                                   size_t *len_out);
-static void pslog_reset_kvfmt_cache_entry(pslog_kvfmt_cache_entry *entry);
 static pslog_logger *pslog_vwithf_impl(pslog_logger *log, const char *kvfmt,
                                        va_list ap);
-static void pslog_buffer_append_console_escaped(pslog_buffer *buffer,
-                                                const char *text, size_t len,
-                                                int quote);
 static int pslog_output_init_file_perms(pslog_output *output, const char *path,
                                         const char *mode, int file_mode);
 static int pslog_output_init_env_value(pslog_output *output,
@@ -218,8 +198,6 @@ static void pslog_append_json_color_string(pslog_buffer *buffer,
                                            size_t suffix_len);
 static void pslog_build_json_color_literals(pslog_shared_state *shared);
 static void pslog_build_console_literals(pslog_shared_state *shared);
-static void pslog_prepare_kvfmt_cache_entry(pslog_shared_state *shared,
-                                            pslog_kvfmt_cache_entry *entry);
 static size_t pslog_write_output_locked(pslog_shared_state *shared,
                                         const char *data, size_t len,
                                         size_t chunk_capacity);
@@ -227,24 +205,29 @@ static size_t pslog_write_output_locked(pslog_shared_state *shared,
 #if defined(PSLOG_TEST_HOOKS)
 static pslog_test_allocator_stats pslog_test_alloc_stats;
 static unsigned long pslog_test_alloc_fail_after;
+static pthread_mutex_t pslog_test_alloc_mutex = PTHREAD_MUTEX_INITIALIZER;
 
-static int pslog_test_allocator_should_fail(void) {
+static int pslog_test_record_allocation(unsigned long *counter, size_t bytes) {
   unsigned long calls;
+  int fail;
 
-  if (pslog_test_alloc_fail_after == 0u) {
-    return 0;
-  }
+  pthread_mutex_lock(&pslog_test_alloc_mutex);
+  ++*counter;
+  pslog_test_alloc_stats.requested_bytes += bytes;
   calls = pslog_test_alloc_stats.malloc_calls +
           pslog_test_alloc_stats.calloc_calls +
           pslog_test_alloc_stats.realloc_calls;
-  return calls >= pslog_test_alloc_fail_after;
+  fail =
+      pslog_test_alloc_fail_after != 0u && calls >= pslog_test_alloc_fail_after;
+  pthread_mutex_unlock(&pslog_test_alloc_mutex);
+  return fail;
 }
 #endif
 
 void *pslog_malloc_internal(size_t size) {
 #if defined(PSLOG_TEST_HOOKS)
-  pslog_test_alloc_stats.malloc_calls += 1u;
-  if (pslog_test_allocator_should_fail()) {
+  if (pslog_test_record_allocation(&pslog_test_alloc_stats.malloc_calls,
+                                   size)) {
     return NULL;
   }
 #endif
@@ -254,22 +237,22 @@ void *pslog_malloc_internal(size_t size) {
 void *pslog_calloc_internal(size_t count, size_t size) {
   size_t total_size;
 
-#if defined(PSLOG_TEST_HOOKS)
-  pslog_test_alloc_stats.calloc_calls += 1u;
-  if (pslog_test_allocator_should_fail()) {
-    return NULL;
-  }
-#endif
   if (!pslog_size_mul(count, size, &total_size)) {
     return NULL;
   }
+#if defined(PSLOG_TEST_HOOKS)
+  if (pslog_test_record_allocation(&pslog_test_alloc_stats.calloc_calls,
+                                   total_size)) {
+    return NULL;
+  }
+#endif
   return calloc(count, size);
 }
 
 void *pslog_realloc_internal(void *ptr, size_t size) {
 #if defined(PSLOG_TEST_HOOKS)
-  pslog_test_alloc_stats.realloc_calls += 1u;
-  if (pslog_test_allocator_should_fail()) {
+  if (pslog_test_record_allocation(&pslog_test_alloc_stats.realloc_calls,
+                                   size)) {
     return NULL;
   }
 #endif
@@ -279,7 +262,9 @@ void *pslog_realloc_internal(void *ptr, size_t size) {
 void pslog_free_internal(void *ptr) {
 #if defined(PSLOG_TEST_HOOKS)
   if (ptr != NULL) {
+    pthread_mutex_lock(&pslog_test_alloc_mutex);
     pslog_test_alloc_stats.free_calls += 1u;
+    pthread_mutex_unlock(&pslog_test_alloc_mutex);
   }
 #endif
   free(ptr);
@@ -606,6 +591,24 @@ static pslog_string_view pslog_cstr_view(const char *text) {
   return view;
 }
 
+/* Byte classes shared by the console and JSON scans. Controls, DEL,
+ * quote and backslash need escaping. Console also quotes spaces and '='.
+ * Bytes above ASCII require UTF-8 validation only for JSON. */
+#define PSLOG_CONSOLE_QUOTE 1u
+#define PSLOG_JSON_CHECK 2u
+static const unsigned char pslog_string_flags[256] = {
+    3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+    3, 3, 3, 3, 3, 3, 3, 3, 1, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2};
+
 static int pslog_string_is_console_simple_measure(const char *text,
                                                   size_t *len_out) {
   const unsigned char *cursor;
@@ -622,8 +625,7 @@ static int pslog_string_is_console_simple_measure(const char *text,
   cursor = (const unsigned char *)text;
   while (*cursor != '\0') {
     ch = *cursor;
-    if (((ch >= 0x09u && ch <= 0x0du) || ch == 0x20u) || ch == '=' ||
-        ch == '"' || ch == '\\' || ch < 0x20u || ch == 0x7fu || ch == 0x1bu) {
+    if (pslog_string_flags[ch] & PSLOG_CONSOLE_QUOTE) {
       return 0;
     }
     ++cursor;
@@ -638,32 +640,23 @@ static int pslog_string_is_console_simple_measure(const char *text,
 static int pslog_string_is_ascii_trusted_measure(const char *text,
                                                  size_t *len_out) {
   const unsigned char *cursor;
-  unsigned char ch;
-  size_t len;
-  int trusted;
+  unsigned int flags;
 
-  len = 0u;
-  trusted = 1;
-  if (len_out != NULL) {
-    *len_out = 0u;
-  }
   if (text == NULL) {
+    if (len_out != NULL) {
+      *len_out = 0u;
+    }
     return 1;
   }
-
+  flags = 0u;
   cursor = (const unsigned char *)text;
-  while (*cursor != '\0') {
-    ch = *cursor;
-    if (ch >= 0x80u || ch < 0x20u || ch == 0x7fu || ch == '"' || ch == '\\') {
-      trusted = 0;
-    }
-    ++cursor;
-    ++len;
+  while (*cursor != 0u) {
+    flags |= pslog_string_flags[*cursor++];
   }
   if (len_out != NULL) {
-    *len_out = len;
+    *len_out = (size_t)((const char *)cursor - text);
   }
-  return trusted;
+  return !(flags & PSLOG_JSON_CHECK);
 }
 
 static int pslog_string_is_trusted_measure(const char *text, size_t *len_out) {
@@ -848,68 +841,15 @@ const char *pslog_errno_string(int err, char *buffer, size_t buffer_size) {
   return buffer;
 }
 
-static unsigned long pslog_kvfmt_hash(const char *kvfmt) {
-  unsigned long hash;
-  const unsigned char *cursor;
-
-  hash = 1469598103ul;
-  cursor = (const unsigned char *)kvfmt;
-  if (cursor == NULL) {
-    return hash;
-  }
-  while (*cursor != '\0') {
-    hash ^= (unsigned long)*cursor;
-    hash *= 16777619ul;
-    ++cursor;
-  }
-  return hash;
-}
-
-static size_t pslog_kvfmt_pointer_slot(const char *kvfmt) {
-  size_t value;
-
-  value = (size_t)(const void *)kvfmt;
-  value ^= value >> 4u;
-  value ^= value >> 9u;
-  return value % PSLOG_KVFMT_PTR_CACHE_SIZE;
-}
-
-static void pslog_reset_kvfmt_cache_entry(pslog_kvfmt_cache_entry *entry) {
-  if (entry == NULL) {
-    return;
-  }
-  pslog_free_internal(entry->kvfmt_storage);
-  memset(entry, 0, sizeof(*entry));
-}
-
-static int pslog_parse_kvfmt_layout(pslog_kvfmt_cache_entry *entry,
-                                    const char *kvfmt, int own_storage) {
+static int pslog_parse_kvfmt_layout(pslog_kvfmt_layout *entry,
+                                    const char *kvfmt) {
   const char *cursor;
   const char *key_start;
   size_t key_len;
   size_t field_count;
   int long_flag;
 
-  if (entry == NULL) {
-    return -1;
-  }
-  pslog_reset_kvfmt_cache_entry(entry);
-  if (kvfmt == NULL) {
-    return 0;
-  }
-  entry->kvfmt_len = strlen(kvfmt);
-  entry->kvfmt_hash = pslog_kvfmt_hash(kvfmt);
-  if (own_storage) {
-    entry->kvfmt_storage = pslog_strdup_local(kvfmt);
-    if (entry->kvfmt_storage == NULL) {
-      return -1;
-    }
-    entry->kvfmt = entry->kvfmt_storage;
-  } else {
-    entry->kvfmt = kvfmt;
-  }
-
-  cursor = entry->kvfmt;
+  cursor = kvfmt;
   field_count = 0u;
   while (*cursor != '\0') {
     while (*cursor == ' ') {
@@ -919,7 +859,6 @@ static int pslog_parse_kvfmt_layout(pslog_kvfmt_cache_entry *entry,
       break;
     }
     if (field_count >= PSLOG_KVFMT_MAX_FIELDS) {
-      pslog_reset_kvfmt_cache_entry(entry);
       return -1;
     }
     key_start = cursor;
@@ -930,14 +869,12 @@ static int pslog_parse_kvfmt_layout(pslog_kvfmt_cache_entry *entry,
       }
       if ((unsigned char)*cursor < 0x21u || *cursor == '"' || *cursor == '\\' ||
           *cursor == 0x7f || *cursor == ' ') {
-        pslog_reset_kvfmt_cache_entry(entry);
         return -1;
       }
       ++cursor;
       ++key_len;
     }
     if (key_len == 0u || cursor[0] != '=' || cursor[1] != '%') {
-      pslog_reset_kvfmt_cache_entry(entry);
       return -1;
     }
     cursor += 2;
@@ -972,19 +909,16 @@ static int pslog_parse_kvfmt_layout(pslog_kvfmt_cache_entry *entry,
       break;
     case 'm':
       if (long_flag) {
-        pslog_reset_kvfmt_cache_entry(entry);
         return -1;
       }
       entry->fields[field_count].arg_type = PSLOG_KVFMT_ARG_ERRNO;
       break;
     default:
-      pslog_reset_kvfmt_cache_entry(entry);
       return -1;
     }
     ++cursor;
     ++field_count;
     if (*cursor != '\0' && *cursor != ' ') {
-      pslog_reset_kvfmt_cache_entry(entry);
       return -1;
     }
   }
@@ -992,109 +926,98 @@ static int pslog_parse_kvfmt_layout(pslog_kvfmt_cache_entry *entry,
   return 0;
 }
 
-static int
-pslog_resolve_kvfmt_entry(pslog_shared_state *shared, const char *kvfmt,
-                          pslog_kvfmt_cache_entry *local_entry,
-                          const pslog_kvfmt_cache_entry **out_entry) {
-  pslog_kvfmt_cache_entry *cache_entry;
-  const pslog_kvfmt_cache_entry *ptr_cache_entry;
-  size_t probe;
-  size_t cache_index;
-  size_t pointer_slot;
-  size_t selected_index;
-  unsigned long slot;
-  unsigned long kvfmt_hash;
-  size_t kvfmt_len;
-  int have_kvfmt_len;
+/* Optional encoder fragments must never grow into heap buffers. */
+static void pslog_fixed_buffer(pslog_buffer *buffer, size_t capacity) {
+  pslog_buffer_init(buffer, NULL, capacity);
+  buffer->fixed = 1;
+}
 
-  if (out_entry == NULL) {
+/* Each record holds its field count, one prefix index per field and the
+ * NUL-terminated format. Published records and prefixes are immutable, so
+ * emitters can use them after dropping the state lock. */
+static int pslog_cache_kvfmt(pslog_shared_state *shared,
+                             pslog_kvfmt_layout *layout, const char *kvfmt) {
+  size_t slot, probe, i, j, length, offset, prefix_count;
+  unsigned char *record;
+  const pslog_kvfmt_field_spec *field;
+  pslog_kvfmt_prefix *prefix;
+  pslog_buffer buffer;
+
+  slot = (size_t)(const void *)kvfmt;
+  slot ^= slot >> 4u;
+  slot ^= slot >> 9u;
+  for (probe = 0u; probe < 8u; ++probe, ++slot) {
+    slot %= PSLOG_KVFMT_SLOTS;
+    offset = shared->format_offsets[slot];
+    if (offset == 0u) {
+      break;
+    }
+    record = shared->formats + offset - 1u;
+    if (strcmp((const char *)(record + 1u + record[0]), kvfmt) == 0) {
+      layout->field_count = record[0];
+      layout->prefix_ids = record + 1u;
+      return 0;
+    }
+  }
+  layout->prefix_ids = NULL;
+  if (pslog_parse_kvfmt_layout(layout, kvfmt) != 0) {
     return -1;
   }
-  *out_entry = NULL;
-  if (kvfmt == NULL) {
+  if (probe == 8u || shared->prefix_count == PSLOG_KVFMT_PREFIXES) {
     return 0;
   }
-  have_kvfmt_len = 0;
-  if (shared != NULL) {
-    pointer_slot = pslog_kvfmt_pointer_slot(kvfmt);
-    ptr_cache_entry = shared->kvfmt_ptr_cache != NULL
-                          ? shared->kvfmt_ptr_cache[pointer_slot].entry
-                          : (const pslog_kvfmt_cache_entry *)0;
-    if (shared->kvfmt_ptr_cache != NULL &&
-        shared->kvfmt_ptr_cache[pointer_slot].input == kvfmt &&
-        ptr_cache_entry != NULL && ptr_cache_entry->kvfmt != NULL) {
-      kvfmt_len = strlen(kvfmt);
-      have_kvfmt_len = 1;
-      if (ptr_cache_entry->kvfmt_len == kvfmt_len &&
-          memcmp(ptr_cache_entry->kvfmt, kvfmt, kvfmt_len + 1u) == 0) {
-        *out_entry = ptr_cache_entry;
-        return 0;
-      }
+  length = strlen(kvfmt) + 1u;
+  if (length > sizeof(shared->formats) ||
+      length + layout->field_count + 1u >
+          sizeof(shared->formats) - shared->format_used) {
+    return 0;
+  }
+
+  record = shared->formats + shared->format_used;
+  prefix_count = shared->prefix_count;
+  for (i = 0u; i < layout->field_count; ++i) {
+    field = &layout->fields[i];
+    pslog_fixed_buffer(&buffer, sizeof(prefix->data));
+    if (shared->mode == PSLOG_MODE_JSON) {
+      PSLOG_APPLY_COLOR_FAST(&buffer, shared->palette->key,
+                             shared->palette_key_len, shared->color_enabled);
+      PSLOG_BUFFER_APPEND_JSON_TRUSTED_STRING_N_FAST(&buffer, field->key,
+                                                     field->key_len);
+      PSLOG_BUFFER_APPEND_CHAR_FAST(&buffer, ':');
+    } else {
+      pslog_append_console_kvfmt_prefix(shared, &buffer, field);
     }
-    kvfmt_hash = pslog_kvfmt_hash(kvfmt);
-    if (!have_kvfmt_len) {
-      kvfmt_len = strlen(kvfmt);
-      have_kvfmt_len = 1;
+    if (buffer.failed) {
+      return 0;
     }
-    slot = kvfmt_hash % PSLOG_KVFMT_CACHE_SIZE;
-    cache_entry = NULL;
-    selected_index = PSLOG_KVFMT_CACHE_SIZE;
-    for (probe = 0u; probe < PSLOG_KVFMT_CACHE_PROBE; ++probe) {
-      cache_index = (slot + probe) % PSLOG_KVFMT_CACHE_SIZE;
-      if (shared->kvfmt_cache[cache_index].kvfmt != NULL &&
-          shared->kvfmt_cache[cache_index].kvfmt_hash == kvfmt_hash &&
-          shared->kvfmt_cache[cache_index].kvfmt_len == kvfmt_len &&
-          memcmp(shared->kvfmt_cache[cache_index].kvfmt, kvfmt, kvfmt_len) ==
-              0) {
-        cache_entry = &shared->kvfmt_cache[cache_index];
+    for (j = 0u; j < prefix_count; ++j) {
+      prefix = &shared->prefixes[j];
+      if (prefix->arg_type == field->arg_type && prefix->len == buffer.len &&
+          memcmp(prefix->data, buffer.data, buffer.len) == 0) {
         break;
       }
-      if (selected_index == PSLOG_KVFMT_CACHE_SIZE &&
-          shared->kvfmt_cache[cache_index].kvfmt == NULL) {
-        selected_index = cache_index;
-      }
     }
-    if (cache_entry == NULL) {
-      if (selected_index != PSLOG_KVFMT_CACHE_SIZE) {
-        cache_entry = &shared->kvfmt_cache[selected_index];
-        if (pslog_parse_kvfmt_layout(cache_entry, kvfmt, 1) != 0) {
-          return -1;
-        }
-        pslog_prepare_kvfmt_cache_entry(shared, cache_entry);
-      } else {
-        if (local_entry == NULL) {
-          return -1;
-        }
-        local_entry->kvfmt_storage = NULL;
-        if (pslog_parse_kvfmt_layout(local_entry, kvfmt, 0) != 0) {
-          return -1;
-        }
-        pslog_prepare_kvfmt_cache_entry(shared, local_entry);
-        cache_entry = local_entry;
+    if (j == prefix_count) {
+      if (prefix_count == PSLOG_KVFMT_PREFIXES) {
+        return 0;
       }
+      prefix = &shared->prefixes[prefix_count++];
+      prefix->arg_type = (unsigned char)field->arg_type;
+      prefix->len = (unsigned char)buffer.len;
+      memcpy(prefix->data, buffer.data, buffer.len);
     }
-    if (cache_entry != local_entry) {
-      if (shared->kvfmt_ptr_cache != NULL) {
-        shared->kvfmt_ptr_cache[pointer_slot].input = kvfmt;
-        shared->kvfmt_ptr_cache[pointer_slot].entry = cache_entry;
-      }
-    }
-    *out_entry = cache_entry;
-    return 0;
+    record[i + 1u] = (unsigned char)j;
   }
-
-  if (local_entry == NULL) {
-    return -1;
-  }
-  if (pslog_parse_kvfmt_layout(local_entry, kvfmt, 0) != 0) {
-    return -1;
-  }
-  pslog_prepare_kvfmt_cache_entry(shared, local_entry);
-  *out_entry = local_entry;
+  record[0] = (unsigned char)layout->field_count;
+  memcpy(record + 1u + layout->field_count, kvfmt, length);
+  shared->format_offsets[slot] = (unsigned short)(shared->format_used + 1u);
+  shared->format_used += 1u + layout->field_count + length;
+  shared->prefix_count = prefix_count;
+  layout->prefix_ids = record + 1u;
   return 0;
 }
 
-static int pslog_materialize_kvfmt_fields(const pslog_kvfmt_cache_entry *entry,
+static int pslog_materialize_kvfmt_fields(const pslog_kvfmt_layout *entry,
                                           pslog_field *fields,
                                           size_t *out_count, pslog_mode mode,
                                           int saved_errno, va_list ap) {
@@ -1443,11 +1366,8 @@ static int pslog_view_is_trusted(pslog_string_view view, int allow_utf8) {
   view = pslog_normalize_view(view);
   for (i = 0u; i < view.len;) {
     ch = (unsigned char)view.data[i];
-    if (ch < 0x20u || ch == 0x7fu || ch == '"' || ch == '\\') {
-      return 0;
-    }
-    if (ch >= 0x80u) {
-      if (!allow_utf8) {
+    if (pslog_string_flags[ch] & PSLOG_JSON_CHECK) {
+      if (ch < 0x80u || !allow_utf8) {
         return 0;
       }
       sequence_len = pslog_utf8_sequence_len_n(
@@ -1554,6 +1474,52 @@ pslog_field pslog_duration_field_view(pslog_string_view key, long seconds,
   return field;
 }
 
+/* Only libpslog-owned output adapters count against the family. */
+static size_t pslog_output_bytes(const pslog_output *output) {
+  if (output->userdata == NULL) {
+    return 0u;
+  }
+  if (output->write == pslog_fd_write) {
+    return sizeof(pslog_fd_output);
+  }
+  if (output->write == pslog_tee_write) {
+    const pslog_tee_output *tee = (const pslog_tee_output *)output->userdata;
+    return sizeof(*tee) + pslog_output_bytes(&tee->first) +
+           pslog_output_bytes(&tee->second);
+  }
+  if (output->write == pslog_observed_write) {
+    const pslog_observed_output *observer =
+        (const pslog_observed_output *)output->userdata;
+    return pslog_output_bytes(&observer->target);
+  }
+  return 0u;
+}
+
+/* Charge requested bytes before allocating, including concurrent clones. */
+static int pslog_claim(pslog_shared_state *shared, size_t bytes) {
+  int fits;
+
+  if (shared == NULL) {
+    return 1;
+  }
+  pslog_state_lock(shared);
+  fits = shared->allocated <= PSLOG_FAMILY_LIMIT &&
+         bytes <= PSLOG_FAMILY_LIMIT - shared->allocated;
+  if (fits) {
+    shared->allocated += bytes;
+  }
+  pslog_state_unlock(shared);
+  return fits;
+}
+
+static void pslog_refund(pslog_shared_state *shared, size_t bytes) {
+  if (shared != NULL) {
+    pslog_state_lock(shared);
+    shared->allocated -= bytes;
+    pslog_state_unlock(shared);
+  }
+}
+
 pslog_logger *pslog_new(const pslog_config *config) {
   pslog_config effective;
   pslog_shared_state *shared;
@@ -1590,6 +1556,7 @@ pslog_logger *pslog_new(const pslog_config *config) {
     pslog_free_internal(shared);
     return NULL;
   }
+  shared->allocated = sizeof(*shared) + pslog_output_bytes(&effective.output);
   shared->output = effective.output;
   /* Construction borrows the output until the logger can be returned. */
   shared->output.owned = 0;
@@ -1610,6 +1577,10 @@ pslog_logger *pslog_new(const pslog_config *config) {
   if (effective.time_format != NULL) {
     size_t time_format_len = strlen(effective.time_format) + 1u;
 
+    if (!pslog_claim(shared, time_format_len)) {
+      pslog_release_shared(shared);
+      return NULL;
+    }
     time_format_storage =
         (char *)pslog_memdup_local(effective.time_format, time_format_len);
     if (time_format_storage == NULL) {
@@ -1645,9 +1616,6 @@ pslog_logger *pslog_new(const pslog_config *config) {
   shared->level_color_lens[6] = pslog_cstr_len_or_zero(shared->palette->panic);
   shared->level_color_lens[7] =
       pslog_cstr_len_or_zero(shared->palette->null_value);
-  shared->kvfmt_ptr_cache =
-      (pslog_kvfmt_ptr_cache_entry *)pslog_calloc_internal(
-          PSLOG_KVFMT_PTR_CACHE_SIZE, sizeof(*shared->kvfmt_ptr_cache));
   shared->refcount = 1u;
   if (effective.color == PSLOG_COLOR_ALWAYS) {
     shared->color_enabled = 1;
@@ -1658,16 +1626,17 @@ pslog_logger *pslog_new(const pslog_config *config) {
   } else {
     shared->color_enabled = 0;
   }
-  pslog_build_console_level_fragment(shared, PSLOG_LEVEL_TRACE, 0u);
-  pslog_build_console_level_fragment(shared, PSLOG_LEVEL_DEBUG, 1u);
-  pslog_build_console_level_fragment(shared, PSLOG_LEVEL_INFO, 2u);
-  pslog_build_console_level_fragment(shared, PSLOG_LEVEL_WARN, 3u);
-  pslog_build_console_level_fragment(shared, PSLOG_LEVEL_ERROR, 4u);
-  pslog_build_console_level_fragment(shared, PSLOG_LEVEL_FATAL, 5u);
-  pslog_build_console_level_fragment(shared, PSLOG_LEVEL_PANIC, 6u);
-  pslog_build_console_level_fragment(shared, PSLOG_LEVEL_NOLEVEL, 7u);
-  pslog_build_console_literals(shared);
-  if (shared->color_enabled && shared->mode == PSLOG_MODE_JSON) {
+  if (shared->mode != PSLOG_MODE_JSON) {
+    pslog_build_console_level_fragment(shared, PSLOG_LEVEL_TRACE, 0u);
+    pslog_build_console_level_fragment(shared, PSLOG_LEVEL_DEBUG, 1u);
+    pslog_build_console_level_fragment(shared, PSLOG_LEVEL_INFO, 2u);
+    pslog_build_console_level_fragment(shared, PSLOG_LEVEL_WARN, 3u);
+    pslog_build_console_level_fragment(shared, PSLOG_LEVEL_ERROR, 4u);
+    pslog_build_console_level_fragment(shared, PSLOG_LEVEL_FATAL, 5u);
+    pslog_build_console_level_fragment(shared, PSLOG_LEVEL_PANIC, 6u);
+    pslog_build_console_level_fragment(shared, PSLOG_LEVEL_NOLEVEL, 7u);
+    pslog_build_console_literals(shared);
+  } else if (shared->color_enabled) {
     pslog_build_json_color_literals(shared);
   }
 
@@ -2210,6 +2179,9 @@ void pslog_buffer_init(pslog_buffer *buffer, pslog_shared_state *shared,
     return;
   }
   buffer->shared = shared;
+  buffer->budget = shared;
+  buffer->fixed = 0;
+  buffer->failed = 0;
   if (!pslog_normalize_line_buffer_capacity(capacity, &normalized_capacity)) {
     normalized_capacity = PSLOG_DEFAULT_LINE_BUFFER_CAPACITY;
   }
@@ -2219,8 +2191,12 @@ void pslog_buffer_init(pslog_buffer *buffer, pslog_shared_state *shared,
   buffer->heap_owned = 0;
   buffer->data = buffer->inline_data;
   if (buffer->capacity >= sizeof(buffer->inline_data)) {
-    if (pslog_size_add(buffer->capacity, 1u, &alloc_size)) {
+    if (pslog_size_add(buffer->capacity, 1u, &alloc_size) &&
+        pslog_claim(shared, alloc_size)) {
       buffer->data = (char *)pslog_malloc_internal(alloc_size);
+      if (buffer->data == NULL) {
+        pslog_refund(shared, alloc_size);
+      }
     }
     if (buffer->data != NULL && buffer->data != buffer->inline_data) {
       buffer->heap_owned = 1;
@@ -2238,6 +2214,7 @@ int pslog_buffer_reserve(pslog_buffer *buffer, size_t min_capacity) {
   size_t alloc_size;
   char *new_data;
   size_t new_capacity;
+  size_t extra;
 
   if (buffer == NULL) {
     return -1;
@@ -2254,32 +2231,35 @@ int pslog_buffer_reserve(pslog_buffer *buffer, size_t min_capacity) {
       new_capacity = min_capacity;
       break;
     }
-    new_capacity *= 2u;
+    /* Avoid doubling a large prefix past the entire family budget. */
+    if (buffer->budget != NULL && new_capacity >= 8192u) {
+      new_capacity += 8192u;
+    } else {
+      new_capacity *= 2u;
+    }
   }
-  if (buffer->heap_owned) {
-    if (!pslog_size_add(new_capacity, 1u, &alloc_size)) {
-      return -1;
-    }
-    new_data = (char *)pslog_realloc_internal(buffer->data, alloc_size);
-    if (new_data == NULL) {
-      return -1;
-    }
-    buffer->data = new_data;
-  } else {
-    if (!pslog_size_add(new_capacity, 1u, &alloc_size)) {
-      return -1;
-    }
-    new_data = (char *)pslog_malloc_internal(alloc_size);
-    if (new_data == NULL) {
-      return -1;
-    }
+  if (!pslog_size_add(new_capacity, 1u, &alloc_size)) {
+    return -1;
+  }
+  extra = alloc_size - (buffer->heap_owned ? buffer->capacity + 1u : 0u);
+  if (!pslog_claim(buffer->budget, extra)) {
+    return -1;
+  }
+  new_data = buffer->heap_owned
+                 ? (char *)pslog_realloc_internal(buffer->data, alloc_size)
+                 : (char *)pslog_malloc_internal(alloc_size);
+  if (new_data == NULL) {
+    pslog_refund(buffer->budget, extra);
+    return -1;
+  }
+  if (!buffer->heap_owned) {
     if (buffer->len > 0u) {
       memcpy(new_data, buffer->data, buffer->len);
     }
     new_data[buffer->len] = '\0';
-    buffer->data = new_data;
     buffer->heap_owned = 1;
   }
+  buffer->data = new_data;
   buffer->capacity = new_capacity;
   return 0;
 }
@@ -2290,10 +2270,12 @@ void pslog_buffer_destroy(pslog_buffer *buffer) {
   }
   if (buffer->heap_owned && buffer->data != NULL) {
     pslog_free_internal(buffer->data);
+    pslog_refund(buffer->budget, buffer->capacity + 1u);
   }
   buffer->shared = NULL;
+  buffer->budget = NULL;
   buffer->data = buffer->inline_data;
-  buffer->capacity = sizeof(buffer->inline_data);
+  buffer->capacity = sizeof(buffer->inline_data) - 1u;
   buffer->chunk_capacity = PSLOG_DEFAULT_LINE_BUFFER_CAPACITY;
   buffer->output_locked = 0;
   buffer->heap_owned = 0;
@@ -2449,8 +2431,21 @@ void pslog_buffer_append_json_string_n(pslog_buffer *buffer, const char *text,
 
 void pslog_buffer_append_json_string_maybe_trusted(pslog_buffer *buffer,
                                                    const char *text) {
-  pslog_buffer_append_json_string_maybe_trusted_n(buffer, text,
-                                                  pslog_cstr_len_or_zero(text));
+  const unsigned char *cursor;
+
+  if (text == NULL) {
+    text = "";
+  }
+  cursor = (const unsigned char *)text;
+  while (!(pslog_string_flags[*cursor] & PSLOG_JSON_CHECK)) {
+    ++cursor;
+  }
+  if (*cursor == 0u) {
+    PSLOG_BUFFER_APPEND_JSON_TRUSTED_STRING_N_FAST(
+        buffer, text, (size_t)((const char *)cursor - text));
+  } else {
+    pslog_buffer_append_json_string_n(buffer, text, strlen(text));
+  }
 }
 
 void pslog_buffer_append_json_string_maybe_trusted_n(pslog_buffer *buffer,
@@ -2484,8 +2479,21 @@ void pslog_buffer_append_json_trusted_string_n(pslog_buffer *buffer,
 
 void pslog_buffer_append_console_string(pslog_buffer *buffer,
                                         const char *text) {
-  pslog_buffer_append_console_string_n(buffer, text,
-                                       pslog_cstr_len_or_zero(text));
+  const unsigned char *cursor;
+
+  if (text == NULL) {
+    return;
+  }
+  cursor = (const unsigned char *)text;
+  while (!(pslog_string_flags[*cursor] & PSLOG_CONSOLE_QUOTE)) {
+    ++cursor;
+  }
+  if (*cursor == 0u) {
+    PSLOG_BUFFER_APPEND_N_FAST(buffer, text,
+                               (size_t)((const char *)cursor - text));
+  } else {
+    pslog_buffer_append_console_string_n(buffer, text, strlen(text));
+  }
 }
 
 void pslog_buffer_append_console_string_n(pslog_buffer *buffer,
@@ -2504,8 +2512,7 @@ void pslog_buffer_append_console_string_n(pslog_buffer *buffer,
   end = text + len;
   while (cursor < end) {
     ch = (unsigned char)*cursor;
-    if (((ch >= 0x09u && ch <= 0x0du) || ch == 0x20u) || ch == '=' ||
-        ch == '"' || ch == '\\' || ch < 0x20u || ch == 0x7fu || ch == 0x1bu) {
+    if (pslog_string_flags[ch] & PSLOG_CONSOLE_QUOTE) {
       break;
     }
     ++cursor;
@@ -2562,7 +2569,42 @@ void pslog_buffer_append_console_message(pslog_buffer *buffer,
 
 void pslog_buffer_append_console_message_n(pslog_buffer *buffer,
                                            const char *text, size_t len) {
-  pslog_buffer_append_console_escaped(buffer, text, len, 0);
+  static const char hex[] = "0123456789abcdef";
+  size_t i, start;
+  unsigned int controls = 0u;
+
+  if (text == NULL) {
+    return;
+  }
+  for (i = 0u; i < len; ++i) {
+    unsigned char ch = (unsigned char)text[i];
+    controls |= (ch < 0x20u || ch == 0x7fu);
+  }
+  if (controls == 0u) {
+    PSLOG_BUFFER_APPEND_N_FAST(buffer, text, len);
+    return;
+  }
+  start = 0u;
+  for (i = 0u; i < len; ++i) {
+    unsigned char ch = (unsigned char)text[i];
+    if (ch >= 0x20u && ch != 0x7fu) {
+      continue;
+    }
+    PSLOG_BUFFER_APPEND_N_FAST(buffer, text + start, i - start);
+    if (ch == '\n') {
+      PSLOG_APPEND_LITERAL(buffer, "\\n");
+    } else if (ch == '\r') {
+      PSLOG_APPEND_LITERAL(buffer, "\\r");
+    } else if (ch == '\t') {
+      PSLOG_APPEND_LITERAL(buffer, "\\t");
+    } else {
+      PSLOG_APPEND_LITERAL(buffer, "\\x");
+      PSLOG_BUFFER_APPEND_CHAR_FAST(buffer, hex[ch >> 4]);
+      PSLOG_BUFFER_APPEND_CHAR_FAST(buffer, hex[ch & 15u]);
+    }
+    start = i + 1u;
+  }
+  PSLOG_BUFFER_APPEND_N_FAST(buffer, text + start, len - start);
 }
 
 void pslog_buffer_append_console_key_n(pslog_buffer *buffer, const char *text,
@@ -2750,19 +2792,19 @@ void pslog_buffer_append_double(pslog_buffer *buffer, double value) {
     }
     pslog_state_lock(buffer->shared);
     entry = &buffer->shared->double_cache[hash % PSLOG_DOUBLE_CACHE_SIZE];
-    if (entry->valid &&
+    if (entry->rendered_len != 0u &&
         memcmp(entry->bits, bits.bytes, sizeof(bits.bytes)) == 0) {
       len = (int)entry->rendered_len;
-      if (len > 0 && (size_t)len < sizeof(tmp)) {
-        memcpy(tmp, entry->rendered, (size_t)len);
-        tmp[(size_t)len] = '\0';
-      } else {
-        len = 0;
+      if ((size_t)len <= buffer->capacity - buffer->len) {
+        memcpy(buffer->data + buffer->len, entry->rendered, (size_t)len);
+        buffer->len += (size_t)len;
+        buffer->data[buffer->len] = '\0';
+        pslog_state_unlock(buffer->shared);
+        return;
       }
+      memcpy(tmp, entry->rendered, (size_t)len);
       pslog_state_unlock(buffer->shared);
-      if (len > 0) {
-        PSLOG_BUFFER_APPEND_N_FAST(buffer, tmp, (size_t)len);
-      }
+      pslog_buffer_append_n(buffer, tmp, (size_t)len);
       return;
     }
     pslog_state_unlock(buffer->shared);
@@ -2771,12 +2813,10 @@ void pslog_buffer_append_double(pslog_buffer *buffer, double value) {
       entry = &buffer->shared->double_cache[hash % PSLOG_DOUBLE_CACHE_SIZE];
       if ((size_t)len < sizeof(entry->rendered)) {
         pslog_state_lock(buffer->shared);
-        entry->valid = 0;
         memcpy(entry->bits, bits.bytes, sizeof(bits.bytes));
         memcpy(entry->rendered, tmp, (size_t)len);
         entry->rendered[(size_t)len] = '\0';
-        entry->rendered_len = (size_t)len;
-        entry->valid = 1;
+        entry->rendered_len = (unsigned char)len;
         pslog_state_unlock(buffer->shared);
       }
       PSLOG_BUFFER_APPEND_N_FAST(buffer, tmp, (size_t)len);
@@ -2949,22 +2989,6 @@ void pslog_buffer_finish_line(pslog_buffer *buffer) {
   pslog_buffer_append_char(buffer, '\n');
 }
 
-char *pslog_strdup_local(const char *text) {
-  size_t len;
-  char *copy;
-
-  if (text == NULL) {
-    text = "";
-  }
-  len = strlen(text);
-  copy = (char *)pslog_malloc_internal(len + 1u);
-  if (copy == NULL) {
-    return NULL;
-  }
-  memcpy(copy, text, len + 1u);
-  return copy;
-}
-
 void *pslog_memdup_local(const void *src, size_t len) {
   void *dst;
 
@@ -2989,7 +3013,6 @@ void pslog_retain_shared(pslog_shared_state *shared) {
 
 void pslog_release_shared(pslog_shared_state *shared) {
   int should_free;
-  size_t i;
 
   if (shared == NULL) {
     return;
@@ -3006,13 +3029,8 @@ void pslog_release_shared(pslog_shared_state *shared) {
     return;
   }
   (void)pslog_close_shared(shared, 1);
-  for (i = 0u; i < PSLOG_KVFMT_CACHE_SIZE; ++i) {
-    pslog_reset_kvfmt_cache_entry(&shared->kvfmt_cache[i]);
-  }
   pslog_free_internal(shared->time_format_storage);
   shared->time_format_storage = NULL;
-  pslog_free_internal(shared->kvfmt_ptr_cache);
-  shared->kvfmt_ptr_cache = NULL;
   pslog_mutex_destroy(&shared->output_mutex);
   pslog_mutex_destroy(&shared->state_mutex);
   pslog_free_internal(shared);
@@ -3116,8 +3134,9 @@ void pslog_buffer_flush(pslog_buffer *buffer) {
   }
   shared = buffer->shared;
   if (shared == NULL) {
-    if (pslog_buffer_reserve(
-            buffer, buffer->capacity != 0u ? buffer->capacity * 2u : 1u) != 0) {
+    if (buffer->fixed || buffer->failed ||
+        pslog_buffer_reserve(buffer, buffer->capacity + 1u) != 0) {
+      buffer->failed = 1;
       return;
     }
     return;
@@ -3392,219 +3411,61 @@ void pslog_append_level_label(pslog_shared_state *shared, pslog_buffer *buffer,
     slot = 2u;
     break;
   }
-  PSLOG_BUFFER_APPEND_N_FAST(buffer, shared->console_level_fragments[slot],
-                             shared->console_level_fragment_lens[slot]);
+  PSLOG_BUFFER_APPEND_N_FAST(buffer,
+                             shared->encoder.console.level_fragments[slot],
+                             shared->encoder.console.level_fragment_lens[slot]);
 }
 
-static void pslog_append_owned_field_copy(pslog_field *dst,
-                                          const pslog_field *src) {
-  memset(dst, 0, sizeof(*dst));
-  dst->key = src->key;
-  dst->key_len = src->key_len;
-  dst->value_len = src->value_len;
-  dst->type = src->type;
-  dst->trusted_key = src->trusted_key;
-  dst->trusted_value = src->trusted_value;
-  dst->console_simple_value = src->console_simple_value;
-  dst->as = src->as;
-}
-
-static int pslog_copy_field(pslog_field *dst, const pslog_field *src) {
-  char *key_copy;
-  char *string_copy;
-  void *bytes_copy;
-
-  pslog_append_owned_field_copy(dst, src);
-  if (src->key_len == (size_t)-1 ||
-      (src->type == PSLOG_FIELD_STRING && src->value_len == (size_t)-1)) {
-    return -1;
-  }
-  key_copy = (char *)pslog_malloc_internal(src->key_len + 1u);
-  if (key_copy == NULL) {
-    return -1;
-  }
-  if (src->key != NULL && src->key_len > 0u) {
-    memcpy(key_copy, src->key, src->key_len);
-  }
-  key_copy[src->key_len] = '\0';
-  dst->key = key_copy;
-
-  if (src->type == PSLOG_FIELD_STRING) {
-    string_copy = (char *)pslog_malloc_internal(src->value_len + 1u);
-    if (string_copy == NULL) {
-      pslog_free_internal((void *)dst->key);
-      dst->key = NULL;
-      return -1;
-    }
-    if (src->as.string_value != NULL && src->value_len > 0u) {
-      memcpy(string_copy, src->as.string_value, src->value_len);
-    }
-    string_copy[src->value_len] = '\0';
-    dst->as.string_value = string_copy;
-  } else if (src->type == PSLOG_FIELD_BYTES) {
-    if (src->as.bytes_value.len > 0u) {
-      bytes_copy =
-          pslog_memdup_local(src->as.bytes_value.data, src->as.bytes_value.len);
-      if (bytes_copy == NULL) {
-        pslog_free_internal((void *)dst->key);
-        dst->key = NULL;
-        return -1;
-      }
-      dst->as.bytes_value.data = (const unsigned char *)bytes_copy;
-    } else {
-      dst->as.bytes_value.data = NULL;
-    }
-  }
-  return 0;
-}
-
-static void pslog_free_fields(pslog_field *fields, size_t count) {
-  size_t i;
-
-  if (fields == NULL) {
-    return;
-  }
-  for (i = 0u; i < count; ++i) {
-    pslog_free_internal((void *)fields[i].key);
-    if (fields[i].type == PSLOG_FIELD_STRING) {
-      pslog_free_internal((void *)fields[i].as.string_value);
-    } else if (fields[i].type == PSLOG_FIELD_BYTES) {
-      pslog_free_internal((void *)fields[i].as.bytes_value.data);
-    }
-  }
-  pslog_free_internal(fields);
-}
-
-static int pslog_copy_fields(pslog_field **out_fields, size_t *out_count,
-                             const pslog_field *base_fields, size_t base_count,
-                             const pslog_field *new_fields, size_t new_count) {
-  size_t total;
-  size_t i;
-  pslog_field *copy;
-
-  *out_fields = NULL;
-  *out_count = 0u;
-  if (!pslog_size_add(base_count, new_count, &total)) {
-    return -1;
-  }
-  if (total == 0u) {
-    return 0;
-  }
-  copy = (pslog_field *)pslog_calloc_internal(total, sizeof(*copy));
-  if (copy == NULL) {
-    return -1;
-  }
-  for (i = 0u; i < base_count; ++i) {
-    if (pslog_copy_field(copy + i, base_fields + i) != 0) {
-      pslog_free_fields(copy, i);
-      return -1;
-    }
-  }
-  for (i = 0u; i < new_count; ++i) {
-    if (pslog_copy_field(copy + base_count + i, new_fields + i) != 0) {
-      pslog_free_fields(copy, base_count + i);
-      return -1;
-    }
-  }
-  *out_fields = copy;
-  *out_count = total;
-  return 0;
-}
-
-static size_t
-pslog_estimate_field_prefix_capacity(const pslog_field *fields, size_t count,
-                                     pslog_mode mode, int color_enabled,
-                                     const pslog_shared_state *shared) {
-  size_t total;
-  size_t i;
-  size_t color_cost;
-  const pslog_field *field;
-
-  total = 0u;
-  color_cost = 0u;
-  if (color_enabled && shared != NULL && shared->palette != NULL) {
-    color_cost = shared->palette_key_len + shared->palette_reset_len +
-                 shared->palette_string_len + shared->palette_number_len +
-                 shared->palette_boolean_len + shared->palette_null_value_len +
-                 shared->palette_timestamp_len + shared->palette_message_len;
-  }
-
-  for (i = 0u; i < count; ++i) {
-    field = fields + i;
-    if (field->key == NULL || field->key_len == 0u) {
-      continue;
-    }
-    if (mode == PSLOG_MODE_JSON) {
-      total += 4u + (field->key_len * 6u) + color_cost;
-    } else {
-      total += 2u + (field->key_len * 4u) + color_cost;
-    }
-    switch (field->type) {
-    case PSLOG_FIELD_NULL:
-      total += 8u;
-      break;
-    case PSLOG_FIELD_STRING:
-      total += 4u + (field->value_len * (mode == PSLOG_MODE_JSON ? 6u : 4u));
-      break;
-    case PSLOG_FIELD_SIGNED:
-    case PSLOG_FIELD_UNSIGNED:
-    case PSLOG_FIELD_DOUBLE:
-    case PSLOG_FIELD_POINTER:
-    case PSLOG_FIELD_DURATION:
-      total += 64u;
-      break;
-    case PSLOG_FIELD_BOOL:
-      total += 8u;
-      break;
-    case PSLOG_FIELD_BYTES:
-      total += 4u + (field->as.bytes_value.len * 2u);
-      break;
-    case PSLOG_FIELD_TIME:
-      total += 80u;
-      break;
-    default:
-      total += 32u;
-      break;
-    }
-  }
-  return total + 32u;
-}
-
-static int pslog_build_field_prefix(pslog_logger_impl *impl) {
+/* The encoded fields are the child's sole owned representation. Both
+ * encoders include the separator before each field, so inherited bytes
+ * can be appended unchanged even after the parent has been destroyed. */
+static int pslog_build_field_prefix(pslog_logger_impl *impl,
+                                    const pslog_logger_impl *parent,
+                                    const pslog_field *fields, size_t count) {
   pslog_buffer buffer;
-  size_t capacity;
+  size_t i;
 
-  if (impl == NULL || impl->shared == NULL) {
+  if (count > (size_t)-1 / sizeof(*fields) || (count != 0u && fields == NULL)) {
     return -1;
   }
-  pslog_free_internal(impl->field_prefix);
-  impl->field_prefix = NULL;
-  impl->field_prefix_len = 0u;
-  if (impl->fields == NULL || impl->field_count == 0u) {
-    return 0;
+  pslog_buffer_init(&buffer, NULL, 0u);
+  buffer.budget = impl->shared;
+  pslog_buffer_append_n(&buffer, parent->field_prefix,
+                        parent->field_prefix_len);
+  for (i = 0u; i < count && !buffer.failed; ++i) {
+    if (fields[i].key_len > PSLOG_FAMILY_LIMIT ||
+        (fields[i].type == PSLOG_FIELD_STRING &&
+         fields[i].value_len > PSLOG_FAMILY_LIMIT) ||
+        (fields[i].type == PSLOG_FIELD_BYTES &&
+         fields[i].as.bytes_value.len > PSLOG_FAMILY_LIMIT)) {
+      buffer.failed = 1;
+      break;
+    }
+    if (impl->shared->mode == PSLOG_MODE_JSON) {
+      pslog_append_json_field_prefix(impl->shared, &buffer, fields + i, 1u);
+    } else {
+      pslog_append_console_field_prefix(impl->shared, &buffer, fields + i, 1u);
+    }
   }
-
-  capacity = pslog_estimate_field_prefix_capacity(
-      impl->fields, impl->field_count, impl->shared->mode,
-      impl->shared->color_enabled, impl->shared);
-  pslog_buffer_init(&buffer, NULL, capacity);
-  if (impl->shared->mode == PSLOG_MODE_JSON) {
-    pslog_append_json_field_prefix(impl->shared, &buffer, impl->fields,
-                                   impl->field_count);
-  } else {
-    pslog_append_console_field_prefix(impl->shared, &buffer, impl->fields,
-                                      impl->field_count);
+  if (buffer.failed) {
+    pslog_buffer_destroy(&buffer);
+    return -1;
   }
-  if (buffer.len > 0u) {
-    impl->field_prefix =
-        (char *)pslog_memdup_local(buffer.data, buffer.len + 1u);
-    if (impl->field_prefix == NULL) {
-      pslog_buffer_destroy(&buffer);
+  if (buffer.heap_owned) {
+    impl->field_prefix = buffer.data;
+    impl->prefix_bytes = buffer.capacity + 1u;
+  } else if (buffer.len != 0u) {
+    if (!pslog_claim(impl->shared, buffer.len)) {
       return -1;
     }
-    impl->field_prefix_len = buffer.len;
+    impl->field_prefix = (char *)pslog_memdup_local(buffer.data, buffer.len);
+    if (impl->field_prefix == NULL) {
+      pslog_refund(impl->shared, buffer.len);
+      return -1;
+    }
+    impl->prefix_bytes = buffer.len;
   }
-  pslog_buffer_destroy(&buffer);
+  impl->field_prefix_len = buffer.len;
   return 0;
 }
 
@@ -3612,13 +3473,15 @@ static pslog_logger *pslog_allocate_logger(pslog_shared_state *shared) {
   pslog_logger *logger;
   pslog_logger_impl *impl;
 
-  logger = (pslog_logger *)pslog_calloc_internal(1u, sizeof(*logger));
-  impl = (pslog_logger_impl *)pslog_calloc_internal(1u, sizeof(*impl));
-  if (logger == NULL || impl == NULL) {
-    pslog_free_internal(logger);
-    pslog_free_internal(impl);
+  if (!pslog_claim(shared, sizeof(*impl))) {
     return NULL;
   }
+  impl = (pslog_logger_impl *)pslog_calloc_internal(1u, sizeof(*impl));
+  if (impl == NULL) {
+    pslog_refund(shared, sizeof(*impl));
+    return NULL;
+  }
+  logger = &impl->api;
   impl->shared = shared;
   logger->impl = impl;
   logger->close = pslog_logger_close;
@@ -3682,13 +3545,7 @@ pslog_logger *pslog_clone_with_fields(pslog_logger *log,
     return NULL;
   }
   dst_impl = (pslog_logger_impl *)clone->impl;
-  if (pslog_copy_fields(&dst_impl->fields, &dst_impl->field_count,
-                        src_impl->fields, src_impl->field_count, fields,
-                        count) != 0) {
-    clone->destroy(clone);
-    return NULL;
-  }
-  if (pslog_build_field_prefix(dst_impl) != 0) {
+  if (pslog_build_field_prefix(dst_impl, src_impl, fields, count) != 0) {
     clone->destroy(clone);
     return NULL;
   }
@@ -3744,45 +3601,19 @@ void pslog_log_view_impl(pslog_logger *log, pslog_level level,
   }
 }
 
-int pslog_parse_kvfmt(pslog_shared_state *shared, pslog_field *fields,
-                      size_t *out_count, pslog_mode mode, const char *kvfmt,
-                      int saved_errno, va_list ap) {
-  pslog_kvfmt_cache_entry local_entry;
-  const pslog_kvfmt_cache_entry *cache_entry;
-  int used_local_entry;
+int pslog_parse_kvfmt(pslog_field *fields, size_t *out_count, pslog_mode mode,
+                      const char *kvfmt, int saved_errno, va_list ap) {
+  pslog_kvfmt_layout layout;
 
   *out_count = 0u;
   if (kvfmt == NULL) {
     return 0;
   }
-  local_entry.kvfmt_storage = NULL;
-  used_local_entry = 0;
-  if (shared != NULL) {
-    pslog_state_lock(shared);
-  }
-  if (pslog_resolve_kvfmt_entry(shared, kvfmt, &local_entry, &cache_entry) !=
-      0) {
-    if (shared != NULL) {
-      pslog_state_unlock(shared);
-    }
+  if (pslog_parse_kvfmt_layout(&layout, kvfmt) != 0) {
     return -1;
   }
-  used_local_entry = cache_entry == &local_entry;
-  if (shared != NULL) {
-    pslog_state_unlock(shared);
-  }
-
-  if (pslog_materialize_kvfmt_fields(cache_entry, fields, out_count, mode,
-                                     saved_errno, ap) != 0) {
-    if (used_local_entry) {
-      pslog_reset_kvfmt_cache_entry(&local_entry);
-    }
-    return -1;
-  }
-  if (used_local_entry) {
-    pslog_reset_kvfmt_cache_entry(&local_entry);
-  }
-  return 0;
+  return pslog_materialize_kvfmt_fields(&layout, fields, out_count, mode,
+                                        saved_errno, ap);
 }
 
 void pslog_vlogf_impl(pslog_logger *log, pslog_level level, const char *msg,
@@ -3801,13 +3632,11 @@ void pslog_vlogf_impl(pslog_logger *log, pslog_level level, const char *msg,
 void pslog_vlogf_view_impl(pslog_logger *log, pslog_level level,
                            pslog_string_view msg, const char *kvfmt,
                            va_list ap) {
-  const pslog_kvfmt_cache_entry *cache_entry;
-  pslog_kvfmt_cache_entry local_entry;
+  pslog_kvfmt_layout layout;
   pslog_logger_impl *impl;
   pslog_shared_state *shared;
   pslog_level diagnostic_level;
   int saved_errno;
-  int used_local_entry;
 
   saved_errno = errno;
 
@@ -3821,7 +3650,6 @@ void pslog_vlogf_view_impl(pslog_logger *log, pslog_level level,
     pslog_log_view_impl(log, level, msg, NULL, 0u);
     return;
   }
-  local_entry.kvfmt_storage = NULL;
   impl = (pslog_logger_impl *)log->impl;
   if (impl == NULL || impl->shared == NULL) {
     return;
@@ -3830,10 +3658,8 @@ void pslog_vlogf_view_impl(pslog_logger *log, pslog_level level,
   if (!pslog_should_log(impl, level)) {
     return;
   }
-  used_local_entry = 0;
   pslog_state_lock(shared);
-  if (pslog_resolve_kvfmt_entry(shared, kvfmt, &local_entry, &cache_entry) !=
-      0) {
+  if (pslog_cache_kvfmt(shared, &layout, kvfmt) != 0) {
     pslog_state_unlock(shared);
     diagnostic_level = PSLOG_LEVEL_ERROR;
     if (level == PSLOG_LEVEL_FATAL || level == PSLOG_LEVEL_PANIC) {
@@ -3842,15 +3668,11 @@ void pslog_vlogf_view_impl(pslog_logger *log, pslog_level level,
     pslog_log_impl(log, diagnostic_level, "invalid kvfmt", NULL, 0u);
     return;
   }
-  used_local_entry = cache_entry == &local_entry;
   pslog_state_unlock(shared);
   if (shared->mode == PSLOG_MODE_JSON) {
-    pslog_emit_json_kvfmt(impl, level, msg, cache_entry, saved_errno, ap);
+    pslog_emit_json_kvfmt(impl, level, msg, &layout, saved_errno, ap);
   } else {
-    pslog_emit_console_kvfmt(impl, level, msg, cache_entry, saved_errno, ap);
-  }
-  if (used_local_entry) {
-    pslog_reset_kvfmt_cache_entry(&local_entry);
+    pslog_emit_console_kvfmt(impl, level, msg, &layout, saved_errno, ap);
   }
 }
 
@@ -4108,24 +3930,27 @@ static void pslog_build_console_level_fragment(pslog_shared_state *shared,
     color_len = 0u;
     color_code = "";
   }
-  shared->console_level_fragment_lens[slot] = 0u;
+  shared->encoder.console.level_fragment_lens[slot] = 0u;
   if (shared->color_enabled && color_len > 0u) {
-    memcpy(shared->console_level_fragments[slot], color_code, color_len);
-    shared->console_level_fragment_lens[slot] += color_len;
+    memcpy(shared->encoder.console.level_fragments[slot], color_code,
+           color_len);
+    shared->encoder.console.level_fragment_lens[slot] += color_len;
   }
-  memcpy(shared->console_level_fragments[slot] +
-             shared->console_level_fragment_lens[slot],
+  memcpy(shared->encoder.console.level_fragments[slot] +
+             shared->encoder.console.level_fragment_lens[slot],
          label, label_len);
-  shared->console_level_fragment_lens[slot] += label_len;
+  shared->encoder.console.level_fragment_lens[slot] += label_len;
   if (shared->color_enabled && shared->palette_reset_len > 0u &&
       color_len > 0u) {
-    memcpy(shared->console_level_fragments[slot] +
-               shared->console_level_fragment_lens[slot],
+    memcpy(shared->encoder.console.level_fragments[slot] +
+               shared->encoder.console.level_fragment_lens[slot],
            shared->palette->reset, shared->palette_reset_len);
-    shared->console_level_fragment_lens[slot] += shared->palette_reset_len;
+    shared->encoder.console.level_fragment_lens[slot] +=
+        shared->palette_reset_len;
   }
-  shared->console_level_fragments[slot]
-                                 [shared->console_level_fragment_lens[slot]] =
+  shared->encoder.console
+      .level_fragments[slot]
+                      [shared->encoder.console.level_fragment_lens[slot]] =
       '\0';
 }
 
@@ -4151,7 +3976,7 @@ static void pslog_store_json_color_literal(size_t *len_out, char *dst,
   if (len_out == NULL || dst == NULL || capacity == 0u || buffer == NULL) {
     return;
   }
-  if (buffer->len + 1u > capacity) {
+  if (buffer->failed || buffer->len + 1u > capacity) {
     *len_out = 0u;
     dst[0] = '\0';
     return;
@@ -4199,7 +4024,7 @@ static void pslog_build_json_color_literals(pslog_shared_state *shared) {
 
     level = levels[i];
 
-    pslog_buffer_init(&buffer, NULL, PSLOG_JSON_COLOR_LITERAL_CAPACITY - 1u);
+    pslog_fixed_buffer(&buffer, PSLOG_JSON_COLOR_LITERAL_CAPACITY - 1u);
     pslog_append_json_color_string(&buffer, shared->palette->key,
                                    shared->palette_key_len, level_key,
                                    level_key_len, NULL, 0u);
@@ -4211,13 +4036,13 @@ static void pslog_build_json_color_literals(pslog_shared_state *shared) {
     PSLOG_BUFFER_APPEND_CHAR_FAST(&buffer, '"');
     PSLOG_BUFFER_APPEND_N_FAST(&buffer, shared->palette->reset,
                                shared->palette_reset_len);
-    pslog_store_json_color_literal(&shared->json_color_level_field_lens[i],
-                                   shared->json_color_level_fields[i],
-                                   sizeof(shared->json_color_level_fields[i]),
+    pslog_store_json_color_literal(&shared->encoder.json.level_field_lens[i],
+                                   shared->encoder.json.level_fields[i],
+                                   sizeof(shared->encoder.json.level_fields[i]),
                                    &buffer);
     pslog_buffer_destroy(&buffer);
 
-    pslog_buffer_init(&buffer, NULL, PSLOG_JSON_COLOR_LITERAL_CAPACITY - 1u);
+    pslog_fixed_buffer(&buffer, PSLOG_JSON_COLOR_LITERAL_CAPACITY - 1u);
     pslog_append_json_color_string(&buffer, shared->palette->key,
                                    shared->palette_key_len, loglevel_key,
                                    sizeof(loglevel_key) - 1u, NULL, 0u);
@@ -4230,28 +4055,28 @@ static void pslog_build_json_color_literals(pslog_shared_state *shared) {
     PSLOG_BUFFER_APPEND_N_FAST(&buffer, shared->palette->reset,
                                shared->palette_reset_len);
     pslog_store_json_color_literal(
-        &shared->json_color_min_level_field_lens[i],
-        shared->json_color_min_level_fields[i],
-        sizeof(shared->json_color_min_level_fields[i]), &buffer);
+        &shared->encoder.json.min_level_field_lens[i],
+        shared->encoder.json.min_level_fields[i],
+        sizeof(shared->encoder.json.min_level_fields[i]), &buffer);
     pslog_buffer_destroy(&buffer);
   }
 
   {
     pslog_buffer buffer;
 
-    pslog_buffer_init(&buffer, NULL, PSLOG_JSON_COLOR_LITERAL_CAPACITY - 1u);
+    pslog_fixed_buffer(&buffer, PSLOG_JSON_COLOR_LITERAL_CAPACITY - 1u);
     pslog_append_json_color_string(&buffer, shared->palette->message_key,
                                    shared->palette_message_key_len, msg_key,
                                    msg_key_len, NULL, 0u);
     PSLOG_BUFFER_APPEND_N_FAST(&buffer, shared->palette->message,
                                shared->palette_message_len);
-    pslog_store_json_color_literal(&shared->json_color_message_prefix_len,
-                                   shared->json_color_message_prefix,
-                                   sizeof(shared->json_color_message_prefix),
+    pslog_store_json_color_literal(&shared->encoder.json.message_prefix_len,
+                                   shared->encoder.json.message_prefix,
+                                   sizeof(shared->encoder.json.message_prefix),
                                    &buffer);
     pslog_buffer_destroy(&buffer);
 
-    pslog_buffer_init(&buffer, NULL, PSLOG_JSON_COLOR_LITERAL_CAPACITY - 1u);
+    pslog_fixed_buffer(&buffer, PSLOG_JSON_COLOR_LITERAL_CAPACITY - 1u);
     pslog_append_json_color_string(&buffer, shared->palette->key,
                                    shared->palette_key_len, time_key,
                                    time_key_len, NULL, 0u);
@@ -4260,20 +4085,20 @@ static void pslog_build_json_color_literals(pslog_shared_state *shared) {
     PSLOG_BUFFER_APPEND_N_FAST(&buffer, shared->palette->timestamp,
                                shared->palette_timestamp_len);
     PSLOG_BUFFER_APPEND_CHAR_FAST(&buffer, '"');
-    pslog_store_json_color_literal(&shared->json_color_timestamp_prefix_len,
-                                   shared->json_color_timestamp_prefix,
-                                   sizeof(shared->json_color_timestamp_prefix),
-                                   &buffer);
+    pslog_store_json_color_literal(
+        &shared->encoder.json.timestamp_prefix_len,
+        shared->encoder.json.timestamp_prefix,
+        sizeof(shared->encoder.json.timestamp_prefix), &buffer);
     pslog_buffer_destroy(&buffer);
 
-    pslog_buffer_init(&buffer, NULL, PSLOG_JSON_COLOR_LITERAL_CAPACITY - 1u);
+    pslog_fixed_buffer(&buffer, PSLOG_JSON_COLOR_LITERAL_CAPACITY - 1u);
     PSLOG_BUFFER_APPEND_CHAR_FAST(&buffer, '"');
     PSLOG_BUFFER_APPEND_N_FAST(&buffer, shared->palette->reset,
                                shared->palette_reset_len);
-    pslog_store_json_color_literal(&shared->json_color_timestamp_suffix_len,
-                                   shared->json_color_timestamp_suffix,
-                                   sizeof(shared->json_color_timestamp_suffix),
-                                   &buffer);
+    pslog_store_json_color_literal(
+        &shared->encoder.json.timestamp_suffix_len,
+        shared->encoder.json.timestamp_suffix,
+        sizeof(shared->encoder.json.timestamp_suffix), &buffer);
     pslog_buffer_destroy(&buffer);
   }
 }
@@ -4285,101 +4110,17 @@ static void pslog_build_console_literals(pslog_shared_state *shared) {
     return;
   }
 
-  pslog_buffer_init(&buffer, NULL, PSLOG_JSON_COLOR_LITERAL_CAPACITY - 1u);
+  pslog_fixed_buffer(&buffer, PSLOG_JSON_COLOR_LITERAL_CAPACITY - 1u);
   PSLOG_BUFFER_APPEND_CHAR_FAST(&buffer, ' ');
   if (shared->color_enabled) {
     PSLOG_BUFFER_APPEND_N_FAST(&buffer, shared->palette->message,
                                shared->palette_message_len);
   }
-  pslog_store_json_color_literal(
-      &shared->console_message_prefix_len, shared->console_message_prefix,
-      sizeof(shared->console_message_prefix), &buffer);
+  pslog_store_json_color_literal(&shared->encoder.console.message_prefix_len,
+                                 shared->encoder.console.message_prefix,
+                                 sizeof(shared->encoder.console.message_prefix),
+                                 &buffer);
   pslog_buffer_destroy(&buffer);
-}
-
-static void pslog_prepare_kvfmt_cache_entry(pslog_shared_state *shared,
-                                            pslog_kvfmt_cache_entry *entry) {
-  size_t i;
-  const pslog_palette *palette;
-  const char *value_color;
-  size_t value_color_len;
-
-  if (shared == NULL || entry == NULL) {
-    return;
-  }
-  palette = shared->palette;
-  for (i = 0u; i < entry->field_count; ++i) {
-    pslog_buffer buffer;
-
-    pslog_buffer_init(&buffer, NULL, PSLOG_CONSOLE_KVFMT_PREFIX_CAPACITY - 1u);
-    if (shared->color_enabled) {
-      PSLOG_BUFFER_APPEND_N_FAST(&buffer, palette->reset,
-                                 shared->palette_reset_len);
-    }
-    PSLOG_BUFFER_APPEND_CHAR_FAST(&buffer, ' ');
-    if (shared->color_enabled) {
-      PSLOG_BUFFER_APPEND_N_FAST(&buffer, palette->key,
-                                 shared->palette_key_len);
-    }
-    PSLOG_BUFFER_APPEND_N_FAST(&buffer, entry->fields[i].key,
-                               entry->fields[i].key_len);
-    PSLOG_BUFFER_APPEND_CHAR_FAST(&buffer, '=');
-    value_color = "";
-    value_color_len = 0u;
-    if (shared->color_enabled) {
-      switch (entry->fields[i].arg_type) {
-      case PSLOG_KVFMT_ARG_STRING:
-        value_color = palette->string;
-        value_color_len = shared->palette_string_len;
-        break;
-      case PSLOG_KVFMT_ARG_SIGNED_INT:
-      case PSLOG_KVFMT_ARG_SIGNED_LONG:
-      case PSLOG_KVFMT_ARG_UNSIGNED_INT:
-      case PSLOG_KVFMT_ARG_UNSIGNED_LONG:
-      case PSLOG_KVFMT_ARG_DOUBLE:
-      case PSLOG_KVFMT_ARG_POINTER:
-        value_color = palette->number;
-        value_color_len = shared->palette_number_len;
-        break;
-      case PSLOG_KVFMT_ARG_BOOL:
-        value_color = palette->boolean;
-        value_color_len = shared->palette_boolean_len;
-        break;
-      default:
-        break;
-      }
-      PSLOG_BUFFER_APPEND_N_FAST(&buffer, palette->reset,
-                                 shared->palette_reset_len);
-      if (value_color != NULL && value_color_len > 0u) {
-        PSLOG_BUFFER_APPEND_N_FAST(&buffer, value_color, value_color_len);
-      }
-    }
-    if (buffer.len < sizeof(entry->fields[i].console_prefix)) {
-      entry->fields[i].console_prefix_len = buffer.len;
-      memcpy(entry->fields[i].console_prefix, buffer.data, buffer.len + 1u);
-    } else {
-      entry->fields[i].console_prefix_len = 0u;
-      entry->fields[i].console_prefix[0] = '\0';
-    }
-    pslog_buffer_destroy(&buffer);
-
-    pslog_buffer_init(&buffer, NULL, PSLOG_JSON_COLOR_KEY_PREFIX_CAPACITY - 1u);
-    if (shared->color_enabled) {
-      PSLOG_BUFFER_APPEND_N_FAST(&buffer, shared->palette->key,
-                                 shared->palette_key_len);
-    }
-    PSLOG_BUFFER_APPEND_JSON_TRUSTED_STRING_N_FAST(
-        &buffer, entry->fields[i].key, entry->fields[i].key_len);
-    PSLOG_BUFFER_APPEND_CHAR_FAST(&buffer, ':');
-    if (buffer.len < sizeof(entry->fields[i].json_color_prefix)) {
-      entry->fields[i].json_color_prefix_len = buffer.len;
-      memcpy(entry->fields[i].json_color_prefix, buffer.data, buffer.len + 1u);
-    } else {
-      entry->fields[i].json_color_prefix_len = 0u;
-      entry->fields[i].json_color_prefix[0] = '\0';
-    }
-    pslog_buffer_destroy(&buffer);
-  }
 }
 
 static void pslog_logger_destroy(pslog_logger *log) {
@@ -4390,12 +4131,13 @@ static void pslog_logger_destroy(pslog_logger *log) {
   }
   impl = (pslog_logger_impl *)log->impl;
   if (impl != NULL) {
-    pslog_free_fields(impl->fields, impl->field_count);
+    pslog_shared_state *shared = impl->shared;
+    size_t bytes = sizeof(*impl) + impl->prefix_bytes;
     pslog_free_internal(impl->field_prefix);
-    pslog_release_shared(impl->shared);
     pslog_free_internal(impl);
+    pslog_refund(shared, bytes);
+    pslog_release_shared(shared);
   }
-  pslog_free_internal(log);
 }
 
 static int pslog_logger_close(pslog_logger *log) { return pslog_close(log); }
@@ -4408,13 +4150,8 @@ pslog_logger_with(pslog_logger *log, const pslog_field *fields, size_t count) {
 static pslog_logger *pslog_vwithf_impl(pslog_logger *log, const char *kvfmt,
                                        va_list ap) {
   pslog_logger_impl *impl;
-  const pslog_kvfmt_cache_entry *cache_entry;
-  pslog_kvfmt_cache_entry local_entry;
   pslog_field fields[PSLOG_KVFMT_MAX_FIELDS];
   size_t count;
-  int saved_errno;
-  pslog_logger *child;
-  int used_local_entry;
 
   if (log == NULL) {
     return NULL;
@@ -4422,34 +4159,15 @@ static pslog_logger *pslog_vwithf_impl(pslog_logger *log, const char *kvfmt,
   if (kvfmt == NULL) {
     return pslog_clone_with_fields(log, NULL, 0u);
   }
-  local_entry.kvfmt_storage = NULL;
   impl = (pslog_logger_impl *)log->impl;
   if (impl == NULL || impl->shared == NULL) {
     return NULL;
   }
-  saved_errno = errno;
-  used_local_entry = 0;
-  pslog_state_lock(impl->shared);
-  if (pslog_resolve_kvfmt_entry(impl->shared, kvfmt, &local_entry,
-                                &cache_entry) != 0) {
-    pslog_state_unlock(impl->shared);
+  if (pslog_parse_kvfmt(fields, &count, impl->shared->mode, kvfmt, errno, ap) !=
+      0) {
     return NULL;
   }
-  used_local_entry = cache_entry == &local_entry;
-  pslog_state_unlock(impl->shared);
-  if (pslog_materialize_kvfmt_fields(cache_entry, fields, &count,
-                                     impl->shared->mode, saved_errno,
-                                     ap) != 0) {
-    if (used_local_entry) {
-      pslog_reset_kvfmt_cache_entry(&local_entry);
-    }
-    return NULL;
-  }
-  child = pslog_clone_with_fields(log, fields, count);
-  if (used_local_entry) {
-    pslog_reset_kvfmt_cache_entry(&local_entry);
-  }
-  return child;
+  return pslog_clone_with_fields(log, fields, count);
 }
 
 static pslog_logger *pslog_logger_withf(pslog_logger *log, const char *kvfmt,
@@ -5471,79 +5189,4 @@ static int pslog_output_init_env_value(pslog_output *output,
   }
 
   return pslog_output_init_file_perms(output, trimmed, "ab", file_mode);
-}
-
-static void pslog_buffer_append_console_escaped(pslog_buffer *buffer,
-                                                const char *text, size_t len,
-                                                int quote) {
-  static const char hex[] = "0123456789abcdef";
-  unsigned char ch;
-  const char *cursor;
-  const char *chunk_start;
-  const char *end;
-
-  if (quote) {
-    pslog_buffer_append_char(buffer, '"');
-  }
-  if (text != NULL) {
-    cursor = text;
-    chunk_start = text;
-    end = text + len;
-    while (cursor < end) {
-      ch = (unsigned char)*cursor;
-      if (ch == '"' && quote) {
-        if (cursor > chunk_start) {
-          PSLOG_BUFFER_APPEND_N_FAST(buffer, chunk_start,
-                                     (size_t)(cursor - chunk_start));
-        }
-        PSLOG_APPEND_LITERAL(buffer, "\\\"");
-        chunk_start = cursor + 1;
-      } else if (ch == '\\' && quote) {
-        if (cursor > chunk_start) {
-          PSLOG_BUFFER_APPEND_N_FAST(buffer, chunk_start,
-                                     (size_t)(cursor - chunk_start));
-        }
-        PSLOG_APPEND_LITERAL(buffer, "\\\\");
-        chunk_start = cursor + 1;
-      } else if (ch == '\n') {
-        if (cursor > chunk_start) {
-          PSLOG_BUFFER_APPEND_N_FAST(buffer, chunk_start,
-                                     (size_t)(cursor - chunk_start));
-        }
-        PSLOG_APPEND_LITERAL(buffer, "\\n");
-        chunk_start = cursor + 1;
-      } else if (ch == '\r') {
-        if (cursor > chunk_start) {
-          PSLOG_BUFFER_APPEND_N_FAST(buffer, chunk_start,
-                                     (size_t)(cursor - chunk_start));
-        }
-        PSLOG_APPEND_LITERAL(buffer, "\\r");
-        chunk_start = cursor + 1;
-      } else if (ch == '\t') {
-        if (cursor > chunk_start) {
-          PSLOG_BUFFER_APPEND_N_FAST(buffer, chunk_start,
-                                     (size_t)(cursor - chunk_start));
-        }
-        PSLOG_APPEND_LITERAL(buffer, "\\t");
-        chunk_start = cursor + 1;
-      } else if (ch < 0x20u || ch == 0x7fu || ch == 0x1bu) {
-        if (cursor > chunk_start) {
-          PSLOG_BUFFER_APPEND_N_FAST(buffer, chunk_start,
-                                     (size_t)(cursor - chunk_start));
-        }
-        PSLOG_APPEND_LITERAL(buffer, "\\x");
-        PSLOG_BUFFER_APPEND_CHAR_FAST(buffer, hex[(ch >> 4) & 0x0fu]);
-        PSLOG_BUFFER_APPEND_CHAR_FAST(buffer, hex[ch & 0x0fu]);
-        chunk_start = cursor + 1;
-      }
-      ++cursor;
-    }
-    if (cursor > chunk_start) {
-      PSLOG_BUFFER_APPEND_N_FAST(buffer, chunk_start,
-                                 (size_t)(cursor - chunk_start));
-    }
-  }
-  if (quote) {
-    PSLOG_BUFFER_APPEND_CHAR_FAST(buffer, '"');
-  }
 }

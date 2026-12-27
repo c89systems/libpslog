@@ -466,4 +466,29 @@ do
   assert_contains(payload, '"lvl":"debug"', "missing env level override")
 end
 
+do
+  local chunks = {}
+  local log = pslog.new_json({
+    output = function(chunk) chunks[#chunks + 1] = chunk end,
+    no_color = true,
+    disable_timestamp = true,
+  })
+  local payload = string.rep("x", 60 * 1024)
+  local child = log:with("data", payload)
+  local ok, err = pcall(function() return log:with("more", payload) end)
+  assert_true(not ok, "siblings must share the logger budget")
+  assert_contains(err, "failed to create logger")
+  child:info("first")
+  child = nil
+  collectgarbage("collect")
+  collectgarbage("collect")
+  local replacement = log:with("more", payload)
+  replacement:info("second")
+  local output = table.concat(chunks)
+  assert_contains(output, '"data":"' .. payload .. '"')
+  assert_contains(output, '"more":"' .. payload .. '"')
+  replacement:close()
+  log:close()
+end
+
 print("lua pslog tests passed")

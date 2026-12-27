@@ -567,7 +567,9 @@ log->destroy(log);
 
 - Shared logging through the same logger tree is thread-safe.
 - `infof/debugf/...` do structured `kvfmt`; they are not `printf` message formatters.
-- Normal emission stays allocation-free on the hot path for ordinary line sizes.
+- With the default 1 KiB chunk size, the C emitter makes no heap allocations, even for a new format or a line spanning multiple chunks. Formats that do not fit the cache are parsed per call.
+- A root and all its live descendants share **128 KiB of heap space** for libpslog allocations. Shared state, including all caches, takes at most **16 KiB** of that total. The rest covers logger handles, the time format, native output adapters, encoded static fields and any larger line buffers. Allocator overhead, caller-owned sinks and language runtime allocations are separate.
+- Check every constructor and derivation for `NULL`. Destroying a logger frees its share of the budget. A large configured chunk that cannot fit falls back to the default chunk size.
 - Long lines are streamed in chunks instead of truncated.
 - Trusted strings are explicit. Untrusted strings are escaped normally.
 - Each SDK includes public headers and both static and shared libraries (`.so` on Linux, `.dylib` on macOS).

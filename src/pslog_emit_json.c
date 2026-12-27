@@ -36,7 +36,7 @@ static void pslog_append_json_field_set_color(pslog_logger_impl *impl,
                                               size_t count, int *first_field);
 static void pslog_append_json_kvfmt_fields_plain(
     pslog_shared_state *shared, pslog_buffer *buffer,
-    const pslog_kvfmt_cache_entry *entry, int *first_field, int saved_errno,
+    const pslog_kvfmt_layout *entry, int *first_field, int saved_errno,
     va_list ap);
 static void
 pslog_append_json_kvfmt_color_prefix(pslog_shared_state *shared,
@@ -44,7 +44,7 @@ pslog_append_json_kvfmt_color_prefix(pslog_shared_state *shared,
                                      const pslog_kvfmt_field_spec *spec);
 static void pslog_append_json_kvfmt_fields_color(
     pslog_shared_state *shared, pslog_buffer *buffer,
-    const pslog_kvfmt_cache_entry *entry, int *first_field, int saved_errno,
+    const pslog_kvfmt_layout *entry, int *first_field, int saved_errno,
     va_list ap);
 static void pslog_emit_json_plain(pslog_logger_impl *impl, pslog_level level,
                                   pslog_string_view msg,
@@ -334,9 +334,9 @@ static void pslog_append_json_message_field_color(pslog_shared_state *shared,
   if (!first_field) {
     PSLOG_BUFFER_APPEND_CHAR_FAST(buffer, ',');
   }
-  if (shared->json_color_message_prefix_len > 0u) {
-    PSLOG_BUFFER_APPEND_N_FAST(buffer, shared->json_color_message_prefix,
-                               shared->json_color_message_prefix_len);
+  if (shared->encoder.json.message_prefix_len > 0u) {
+    PSLOG_BUFFER_APPEND_N_FAST(buffer, shared->encoder.json.message_prefix,
+                               shared->encoder.json.message_prefix_len);
   } else {
     prefix = pslog_json_message_prefix(shared->verbose_fields, &prefix_len);
     (void)key;
@@ -358,16 +358,29 @@ static void pslog_append_json_field_plain(pslog_shared_state *shared,
   if (field == NULL || field->key == NULL || field->key_len == 0u) {
     return;
   }
-  if (!first_field) {
-    PSLOG_BUFFER_APPEND_CHAR_FAST(buffer, ',');
-  }
-  if (field->trusted_key) {
-    PSLOG_BUFFER_APPEND_JSON_TRUSTED_STRING_N_FAST(buffer, field->key,
-                                                   field->key_len);
+  if (!first_field && field->trusted_key &&
+      buffer->capacity - buffer->len >= 4u &&
+      field->key_len <= buffer->capacity - buffer->len - 4u) {
+    char *dst = buffer->data + buffer->len;
+    dst[0] = ',';
+    dst[1] = '"';
+    memcpy(dst + 2u, field->key, field->key_len);
+    dst[field->key_len + 2u] = '"';
+    dst[field->key_len + 3u] = ':';
+    buffer->len += field->key_len + 4u;
+    buffer->data[buffer->len] = '\0';
   } else {
-    pslog_buffer_append_json_string_n(buffer, field->key, field->key_len);
+    if (!first_field) {
+      PSLOG_BUFFER_APPEND_CHAR_FAST(buffer, ',');
+    }
+    if (field->trusted_key) {
+      pslog_buffer_append_json_trusted_string_n(buffer, field->key,
+                                                field->key_len);
+    } else {
+      pslog_buffer_append_json_string_n(buffer, field->key, field->key_len);
+    }
+    PSLOG_BUFFER_APPEND_CHAR_FAST(buffer, ':');
   }
-  PSLOG_BUFFER_APPEND_CHAR_FAST(buffer, ':');
   pslog_append_json_value_plain(shared, buffer, field);
 }
 
@@ -480,9 +493,6 @@ static void pslog_emit_json_plain(pslog_logger_impl *impl, pslog_level level,
     PSLOG_BUFFER_APPEND_N_FAST(&buffer, impl->field_prefix,
                                impl->field_prefix_len);
     first_field = 0;
-  } else {
-    pslog_append_json_field_set_plain(impl, &buffer, impl->fields,
-                                      impl->field_count, &first_field);
   }
   pslog_append_json_field_set_plain(impl, &buffer, fields, count, &first_field);
   if (impl->include_level_field) {
@@ -603,13 +613,13 @@ static void pslog_append_json_timestamp_field_color(pslog_shared_state *shared,
   if (!first_field) {
     PSLOG_BUFFER_APPEND_CHAR_FAST(buffer, ',');
   }
-  if (shared->json_color_timestamp_prefix_len > 0u &&
-      shared->json_color_timestamp_suffix_len > 0u) {
-    PSLOG_BUFFER_APPEND_N_FAST(buffer, shared->json_color_timestamp_prefix,
-                               shared->json_color_timestamp_prefix_len);
+  if (shared->encoder.json.timestamp_prefix_len > 0u &&
+      shared->encoder.json.timestamp_suffix_len > 0u) {
+    PSLOG_BUFFER_APPEND_N_FAST(buffer, shared->encoder.json.timestamp_prefix,
+                               shared->encoder.json.timestamp_prefix_len);
     pslog_append_timestamp(shared, buffer);
-    PSLOG_BUFFER_APPEND_N_FAST(buffer, shared->json_color_timestamp_suffix,
-                               shared->json_color_timestamp_suffix_len);
+    PSLOG_BUFFER_APPEND_N_FAST(buffer, shared->encoder.json.timestamp_suffix,
+                               shared->encoder.json.timestamp_suffix_len);
     return;
   }
   time_key = shared->verbose_fields ? verbose_time_key : short_time_key;
@@ -646,18 +656,19 @@ static void pslog_append_json_level_field_color_cached_or_dynamic(
   }
   slot = pslog_json_level_slot(level);
   if (min_level_field) {
-    if (shared->json_color_min_level_field_lens[slot] > 0u) {
-      PSLOG_BUFFER_APPEND_N_FAST(buffer,
-                                 shared->json_color_min_level_fields[slot],
-                                 shared->json_color_min_level_field_lens[slot]);
+    if (shared->encoder.json.min_level_field_lens[slot] > 0u) {
+      PSLOG_BUFFER_APPEND_N_FAST(
+          buffer, shared->encoder.json.min_level_fields[slot],
+          shared->encoder.json.min_level_field_lens[slot]);
       return;
     }
     key = loglevel_key;
     key_len = sizeof(loglevel_key) - 1u;
   } else {
-    if (shared->json_color_level_field_lens[slot] > 0u) {
-      PSLOG_BUFFER_APPEND_N_FAST(buffer, shared->json_color_level_fields[slot],
-                                 shared->json_color_level_field_lens[slot]);
+    if (shared->encoder.json.level_field_lens[slot] > 0u) {
+      PSLOG_BUFFER_APPEND_N_FAST(buffer,
+                                 shared->encoder.json.level_fields[slot],
+                                 shared->encoder.json.level_field_lens[slot]);
       return;
     }
     key = shared->verbose_fields ? verbose_level_key : short_level_key;
@@ -711,9 +722,6 @@ static void pslog_emit_json_color(pslog_logger_impl *impl, pslog_level level,
     PSLOG_BUFFER_APPEND_N_FAST(&buffer, impl->field_prefix,
                                impl->field_prefix_len);
     first_field = 0;
-  } else {
-    pslog_append_json_field_set_color(impl, &buffer, impl->fields,
-                                      impl->field_count, &first_field);
   }
   pslog_append_json_field_set_color(impl, &buffer, fields, count, &first_field);
   if (impl->include_level_field) {
@@ -745,8 +753,8 @@ void pslog_emit_json(pslog_logger_impl *impl, pslog_level level,
 
 void pslog_emit_json_kvfmt(pslog_logger_impl *impl, pslog_level level,
                            pslog_string_view msg,
-                           const pslog_kvfmt_cache_entry *entry,
-                           int saved_errno, va_list ap) {
+                           const pslog_kvfmt_layout *entry, int saved_errno,
+                           va_list ap) {
   pslog_buffer buffer;
   pslog_field field;
   pslog_field level_field;
@@ -803,9 +811,6 @@ void pslog_emit_json_kvfmt(pslog_logger_impl *impl, pslog_level level,
       PSLOG_BUFFER_APPEND_N_FAST(&buffer, impl->field_prefix,
                                  impl->field_prefix_len);
       first_field = 0;
-    } else {
-      pslog_append_json_field_set_color(impl, &buffer, impl->fields,
-                                        impl->field_count, &first_field);
     }
     pslog_append_json_kvfmt_fields_color(impl->shared, &buffer, entry,
                                          &first_field, saved_errno, ap);
@@ -837,9 +842,6 @@ void pslog_emit_json_kvfmt(pslog_logger_impl *impl, pslog_level level,
       PSLOG_BUFFER_APPEND_N_FAST(&buffer, impl->field_prefix,
                                  impl->field_prefix_len);
       first_field = 0;
-    } else {
-      pslog_append_json_field_set_plain(impl, &buffer, impl->fields,
-                                        impl->field_count, &first_field);
     }
     pslog_append_json_kvfmt_fields_plain(impl->shared, &buffer, entry,
                                          &first_field, saved_errno, ap);
@@ -885,9 +887,10 @@ void pslog_append_json_field_prefix(pslog_shared_state *shared,
 
 static void pslog_append_json_kvfmt_fields_plain(
     pslog_shared_state *shared, pslog_buffer *buffer,
-    const pslog_kvfmt_cache_entry *entry, int *first_field, int saved_errno,
+    const pslog_kvfmt_layout *entry, int *first_field, int saved_errno,
     va_list ap) {
   const pslog_kvfmt_field_spec *spec;
+  pslog_kvfmt_arg_type type;
   const char *string_value;
   size_t i;
 
@@ -896,19 +899,22 @@ static void pslog_append_json_kvfmt_fields_plain(
     return;
   }
   for (i = 0u; i < entry->field_count; ++i) {
-    spec = &entry->fields[i];
     if (!*first_field) {
       PSLOG_BUFFER_APPEND_CHAR_FAST(buffer, ',');
     }
-    if (spec->json_color_prefix_len > 0u) {
-      PSLOG_BUFFER_APPEND_N_FAST(buffer, spec->json_color_prefix,
-                                 spec->json_color_prefix_len);
+    if (entry->prefix_ids != NULL) {
+      const pslog_kvfmt_prefix *prefix =
+          &shared->prefixes[entry->prefix_ids[i]];
+      PSLOG_BUFFER_APPEND_N_FAST(buffer, prefix->data, prefix->len);
+      type = (pslog_kvfmt_arg_type)prefix->arg_type;
     } else {
+      spec = &entry->fields[i];
       PSLOG_BUFFER_APPEND_JSON_TRUSTED_STRING_N_FAST(buffer, spec->key,
                                                      spec->key_len);
       PSLOG_BUFFER_APPEND_CHAR_FAST(buffer, ':');
+      type = spec->arg_type;
     }
-    switch (spec->arg_type) {
+    switch (type) {
     case PSLOG_KVFMT_ARG_STRING:
       string_value = va_arg(ap, const char *);
       pslog_buffer_append_json_string_maybe_trusted(
@@ -978,9 +984,10 @@ static void pslog_append_json_kvfmt_fields_plain(
 
 static void pslog_append_json_kvfmt_fields_color(
     pslog_shared_state *shared, pslog_buffer *buffer,
-    const pslog_kvfmt_cache_entry *entry, int *first_field, int saved_errno,
+    const pslog_kvfmt_layout *entry, int *first_field, int saved_errno,
     va_list ap) {
   const pslog_kvfmt_field_spec *spec;
+  pslog_kvfmt_arg_type type;
   const pslog_palette *palette;
   const char *string_value;
   size_t i;
@@ -991,12 +998,20 @@ static void pslog_append_json_kvfmt_fields_color(
   }
   palette = shared->palette;
   for (i = 0u; i < entry->field_count; ++i) {
-    spec = &entry->fields[i];
     if (!*first_field) {
       PSLOG_BUFFER_APPEND_CHAR_FAST(buffer, ',');
     }
-    pslog_append_json_kvfmt_color_prefix(shared, buffer, spec);
-    switch (spec->arg_type) {
+    if (entry->prefix_ids != NULL) {
+      const pslog_kvfmt_prefix *prefix =
+          &shared->prefixes[entry->prefix_ids[i]];
+      PSLOG_BUFFER_APPEND_N_FAST(buffer, prefix->data, prefix->len);
+      type = (pslog_kvfmt_arg_type)prefix->arg_type;
+    } else {
+      spec = &entry->fields[i];
+      pslog_append_json_kvfmt_color_prefix(shared, buffer, spec);
+      type = spec->arg_type;
+    }
+    switch (type) {
     case PSLOG_KVFMT_ARG_STRING:
       PSLOG_BUFFER_APPEND_N_FAST(buffer, palette->string,
                                  shared->palette_string_len);
@@ -1113,11 +1128,6 @@ pslog_append_json_kvfmt_color_prefix(pslog_shared_state *shared,
                                      pslog_buffer *buffer,
                                      const pslog_kvfmt_field_spec *spec) {
   if (shared == NULL || buffer == NULL || spec == NULL) {
-    return;
-  }
-  if (spec->json_color_prefix_len > 0u) {
-    PSLOG_BUFFER_APPEND_N_FAST(buffer, spec->json_color_prefix,
-                               spec->json_color_prefix_len);
     return;
   }
   PSLOG_BUFFER_APPEND_N_FAST(buffer, shared->palette->key,

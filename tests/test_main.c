@@ -1297,7 +1297,182 @@ static int test_i64_u64_preserve_64bit_payloads(void) {
   return 0;
 }
 
-static int test_kvfmt_cache_matches_content_not_pointer(void) {
+struct child_batch {
+  pslog_logger *parent;
+  pslog_logger **children;
+  size_t count;
+};
+
+static void *fill_logger_family(void *data) {
+  struct child_batch *batch = (struct child_batch *)data;
+  pslog_logger *child;
+
+  while (batch->count < 1024u) {
+    child = batch->parent->with_level(batch->parent, PSLOG_LEVEL_INFO);
+    if (child == NULL) {
+      break;
+    }
+    batch->children[batch->count++] = child;
+  }
+  return NULL;
+}
+
+static int test_logger_family_budget(void) {
+  struct memory_sink sink;
+  struct child_batch batches[4];
+  pthread_t threads[4];
+  pslog_logger *root, *parent, *replacement, *other;
+  pslog_test_allocator_stats stats;
+  size_t i, total;
+
+  reset_sink(&sink);
+  pslog_test_allocator_reset();
+  root = new_logger(&sink, PSLOG_MODE_JSON, PSLOG_COLOR_NEVER);
+  TEST_ASSERT(root != NULL);
+  parent = root->with_level(root, PSLOG_LEVEL_INFO);
+  TEST_ASSERT(parent != NULL);
+  for (i = 0u; i < 4u; ++i) {
+    batches[i].parent = i % 2u ? parent : root;
+    batches[i].children = (pslog_logger **)test_buffer_allocate(
+        NULL, 1024u * sizeof(pslog_logger *));
+    batches[i].count = 0u;
+    TEST_ASSERT(pthread_create(&threads[i], NULL, fill_logger_family,
+                               &batches[i]) == 0);
+  }
+  total = 0u;
+  for (i = 0u; i < 4u; ++i) {
+    TEST_ASSERT(pthread_join(threads[i], NULL) == 0);
+    total += batches[i].count;
+  }
+  TEST_ASSERT(total > 0u);
+  TEST_ASSERT(root->with_level_field(root) == NULL);
+  pslog_test_allocator_get(&stats);
+  TEST_ASSERT(stats.requested_bytes <= 128u * 1024u);
+  TEST_ASSERT(stats.requested_bytes + sizeof(pslog_logger_impl) > 128u * 1024u);
+  other = new_logger(&sink, PSLOG_MODE_JSON, PSLOG_COLOR_NEVER);
+  TEST_ASSERT(other != NULL);
+  other->destroy(other);
+  root->destroy(root);
+  for (i = 0u; i < 4u; ++i) {
+    while (batches[i].count > 0u) {
+      pslog_logger *child = batches[i].children[--batches[i].count];
+      child->destroy(child);
+    }
+  }
+  replacement = parent->withf(parent, "service=%s attempt=%d", "api", 3);
+  TEST_ASSERT(replacement != NULL);
+  parent->destroy(parent);
+  replacement->info(replacement, "recovered", NULL, 0u);
+  TEST_ASSERT(contains_text(sink.data, "\"service\":\"api\",\"attempt\":3"));
+  replacement->destroy(replacement);
+  pslog_test_allocator_reset();
+  return 0;
+}
+
+static int test_logger_family_large_fields(void) {
+  pslog_config config;
+  struct memory_sink sink;
+  pslog_logger *root, *child;
+  pslog_field field;
+  char *payload;
+  size_t i;
+
+  reset_sink(&sink);
+  pslog_default_config(&config);
+  config.timestamps = 0;
+  config.mode = PSLOG_MODE_JSON;
+  config.color = PSLOG_COLOR_NEVER;
+  config.output.write = memory_sink_write;
+  config.output.userdata = &sink;
+  config.line_buffer_capacity = 96u * 1024u;
+  payload = test_buffer_allocate(NULL, 128u * 1024u + 1u);
+  memset(payload, 'x', 128u * 1024u);
+  config.time_format = payload;
+  TEST_ASSERT(pslog_new(&config) == NULL);
+  config.time_format = NULL;
+  root = pslog_new(&config);
+  TEST_ASSERT(root != NULL);
+  field = pslog_str("payload", payload);
+  TEST_ASSERT(root->with(root, &field, 1u) == NULL);
+  payload[80u * 1024u] = '\0';
+  field = pslog_str("payload", payload);
+  for (i = 1u; i <= 3u; ++i) {
+    pslog_test_allocator_reset();
+    pslog_test_allocator_fail_after(i);
+    TEST_ASSERT(root->with(root, &field, 1u) == NULL);
+  }
+  pslog_test_allocator_reset();
+  child = root->with(root, &field, 1u);
+  TEST_ASSERT(child != NULL);
+  TEST_ASSERT(child->with_level_field(child) == NULL);
+  TEST_ASSERT(root->with(root, &field, 1u) == NULL);
+  payload[0] = 'y';
+  child->info(child, "chunked", NULL, 0u);
+  TEST_ASSERT(sink.writes > 1);
+  TEST_ASSERT(contains_text(sink.data, "\"payload\":\"xxx"));
+  TEST_ASSERT(count_text_occurrences(sink.data, "x") == 80u * 1024u);
+  TEST_ASSERT(assert_valid_json_lines(sink.data) == 0);
+  child->destroy(child);
+  reset_sink(&sink);
+  root->info(root, "one write", &field, 1u);
+  TEST_ASSERT(sink.writes == 1);
+  TEST_ASSERT(contains_text(sink.data, "\"payload\":\"yxx"));
+  root->destroy(root);
+  return 0;
+}
+
+static int test_kvfmt_allocation_budget(void) {
+  struct memory_sink sink;
+  pslog_logger *root;
+  pslog_logger *child;
+  pslog_test_allocator_stats before;
+  pslog_test_allocator_stats after;
+  size_t i;
+  char format[32];
+
+  reset_sink(&sink);
+  pslog_test_allocator_reset();
+  root = new_logger(&sink, PSLOG_MODE_JSON, PSLOG_COLOR_NEVER);
+  TEST_ASSERT(root != NULL);
+  root->info(root, "plain", NULL, 0u);
+  pslog_test_allocator_get(&before);
+  TEST_ASSERT(sizeof(pslog_shared_state) <= 16u * 1024u);
+  TEST_ASSERT(before.requested_bytes < 32u * 1024u);
+  pslog_test_allocator_fail_after(allocator_total_calls(&before) + 1u);
+  root->infof(root, "first", "n=%d", 42);
+  pslog_test_allocator_get(&after);
+  TEST_ASSERT(assert_allocator_no_growth(&before, &after) == 0);
+  pslog_test_allocator_fail_after(0u);
+  TEST_ASSERT(contains_text(sink.data, "\"n\":42"));
+  child = root->withf(root, "service=%s", "api");
+  TEST_ASSERT(child != NULL);
+  root->infof(root, "warm", "n=%d", 1);
+  root->destroy(root);
+  pslog_test_allocator_get(&before);
+  TEST_ASSERT(before.requested_bytes < 32u * 1024u);
+  reset_sink(&sink);
+  child->infof(child, "hot", "n=%d", 2);
+  pslog_test_allocator_get(&after);
+  TEST_ASSERT(assert_allocator_no_growth(&before, &after) == 0);
+  TEST_ASSERT(contains_text(sink.data, "\"n\":2"));
+  TEST_ASSERT(contains_text(sink.data, "\"service\":\"api\""));
+
+  for (i = 0u; i < 544u; ++i) {
+    sprintf(format, "key%lu=%%d", (unsigned long)i);
+    reset_sink(&sink);
+    child->infof(child, "overflow", format, 7);
+    TEST_ASSERT(contains_text(sink.data, "\":7"));
+  }
+  pslog_test_allocator_get(&after);
+  TEST_ASSERT(assert_allocator_no_growth(&before, &after) == 0);
+  child->destroy(child);
+  pslog_test_allocator_get(&after);
+  TEST_ASSERT(after.free_calls == allocator_total_calls(&after));
+  pslog_test_allocator_reset();
+  return 0;
+}
+
+static int test_kvfmt_reads_current_content(void) {
   struct memory_sink sink;
   pslog_logger *log;
   char kvfmt[32];
@@ -1323,7 +1498,7 @@ static int test_kvfmt_cache_matches_content_not_pointer(void) {
   return 0;
 }
 
-static int test_kvfmt_pointer_cache_shorter_reused_buffer_infof(void) {
+static int test_kvfmt_shorter_reused_buffer_infof(void) {
   char output[4096];
   int exit_code;
   int term_signal;
@@ -1342,7 +1517,7 @@ static int test_kvfmt_pointer_cache_shorter_reused_buffer_infof(void) {
   return 0;
 }
 
-static int test_kvfmt_pointer_cache_shorter_reused_buffer_withf(void) {
+static int test_kvfmt_shorter_reused_buffer_withf(void) {
   char output[4096];
   int exit_code;
   int term_signal;
@@ -1426,7 +1601,7 @@ test_parse_kvfmt_null_shared_initializes_local_entry_parse(const char *kvfmt,
   int rc;
 
   va_start(ap, kvfmt);
-  rc = pslog_parse_kvfmt(NULL, fields, &count, PSLOG_MODE_JSON, kvfmt, 0, ap);
+  rc = pslog_parse_kvfmt(fields, &count, PSLOG_MODE_JSON, kvfmt, 0, ap);
   va_end(ap);
   if (rc != 0) {
     return 1;
@@ -4089,10 +4264,6 @@ static int test_zero_alloc_hot_path_emission(void) {
       fields[1] = pslog_str("payload", "value");
       big_field = pslog_str("big", big_payload);
 
-      root->info(root, "warm", fields, 2u);
-      child->infof(child, "warmf", "count=%d payload=%s", 42, "value");
-      root->info(root, "big", &big_field, 1u);
-
       pslog_test_allocator_reset();
       pslog_test_allocator_get(&before);
       for (i = 0u; i < 8u; ++i) {
@@ -4934,17 +5105,15 @@ static int test_long_json_palette_literals_fit_cache_or_fallback(void) {
   TEST_ASSERT(impl != NULL);
   shared = impl->shared;
   TEST_ASSERT(shared != NULL);
-  TEST_ASSERT(shared->json_color_message_prefix_len <
+  TEST_ASSERT(shared->encoder.json.message_prefix_len <
               PSLOG_JSON_COLOR_LITERAL_CAPACITY);
-  TEST_ASSERT(shared->json_color_timestamp_prefix_len <
+  TEST_ASSERT(shared->encoder.json.timestamp_prefix_len <
               PSLOG_JSON_COLOR_LITERAL_CAPACITY);
-  TEST_ASSERT(shared->json_color_timestamp_suffix_len <
+  TEST_ASSERT(shared->encoder.json.timestamp_suffix_len <
               PSLOG_JSON_COLOR_LITERAL_CAPACITY);
-  TEST_ASSERT(shared->json_color_level_field_lens[2] <
+  TEST_ASSERT(shared->encoder.json.level_field_lens[2] <
               PSLOG_JSON_COLOR_LITERAL_CAPACITY);
-  TEST_ASSERT(shared->json_color_min_level_field_lens[2] <
-              PSLOG_JSON_COLOR_LITERAL_CAPACITY);
-  TEST_ASSERT(shared->console_message_prefix_len <
+  TEST_ASSERT(shared->encoder.json.min_level_field_lens[2] <
               PSLOG_JSON_COLOR_LITERAL_CAPACITY);
   log->infof(log, "msg", "value=%d", 7);
   strip_ansi(stripped, TEST_CAPTURE_CAPACITY, sink.data);
@@ -5204,7 +5373,7 @@ static int test_thread_safe_console_and_double_caches(void) {
 #endif
 }
 
-static int test_thread_safe_kvfmt_cache_entry_lifetime(void) {
+static int test_thread_safe_kvfmt_lifetime(void) {
 #if defined(__unix__) || defined(__APPLE__) || defined(__FreeBSD__)
   static const char *const kvfmts[] = {
       "tid=%d seq=%d alpha=%s", "tid=%d seq=%d beta=%s",
@@ -5270,7 +5439,7 @@ static int test_thread_safe_kvfmt_cache_entry_lifetime(void) {
 #endif
 }
 
-static int test_thread_safe_withf_kvfmt_cache_entry_lifetime(void) {
+static int test_thread_safe_withf_kvfmt_lifetime(void) {
 #if defined(__unix__) || defined(__APPLE__) || defined(__FreeBSD__)
   static const char *const kvfmts[] = {
       "tid=%d seq=%d alpha=%s", "tid=%d seq=%d beta=%s",
@@ -6326,13 +6495,20 @@ static int run_all_tests(void) {
   if (run_test(test_i64_u64_preserve_64bit_payloads) != 0) {
     return 1;
   }
-  if (run_test(test_kvfmt_cache_matches_content_not_pointer) != 0) {
+  if (run_test(test_logger_family_budget) != 0 ||
+      run_test(test_logger_family_large_fields) != 0) {
     return 1;
   }
-  if (run_test(test_kvfmt_pointer_cache_shorter_reused_buffer_infof) != 0) {
+  if (run_test(test_kvfmt_allocation_budget) != 0) {
     return 1;
   }
-  if (run_test(test_kvfmt_pointer_cache_shorter_reused_buffer_withf) != 0) {
+  if (run_test(test_kvfmt_reads_current_content) != 0) {
+    return 1;
+  }
+  if (run_test(test_kvfmt_shorter_reused_buffer_infof) != 0) {
+    return 1;
+  }
+  if (run_test(test_kvfmt_shorter_reused_buffer_withf) != 0) {
     return 1;
   }
   if (run_test(test_infof_kvfmt) != 0) {
@@ -6598,10 +6774,10 @@ static int run_all_tests(void) {
   if (run_test(test_thread_safe_console_and_double_caches) != 0) {
     return 1;
   }
-  if (run_test(test_thread_safe_kvfmt_cache_entry_lifetime) != 0) {
+  if (run_test(test_thread_safe_kvfmt_lifetime) != 0) {
     return 1;
   }
-  if (run_test(test_thread_safe_withf_kvfmt_cache_entry_lifetime) != 0) {
+  if (run_test(test_thread_safe_withf_kvfmt_lifetime) != 0) {
     return 1;
   }
   if (run_test(test_thread_safe_time_field_rendering) != 0) {
